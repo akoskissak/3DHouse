@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>A ház külső terve 3D-ben</title>
+<meta name="description" content="Családi ház 3D terve: homlokzat, belső terek, berendezés, napjárás.">
+<meta name="theme-color" content="#F4F5F4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0F1316" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231E2830'/%3E%3Cpath d='M6 16 16 7l10 9M9 14.5V25h14V14.5' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>try{var t=JSON.parse(localStorage.getItem("haz3d:theme"));if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -153,6 +157,45 @@ body.placing .stage canvas{cursor:crosshair}
   .ohud{left:6px;right:6px;top:6px;flex-wrap:nowrap;gap:6px;padding:5px 8px}#measureMsg,.thud .tcap{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.thud .tcap b,.thud .tcap span{overflow:hidden;text-overflow:ellipsis}.ohud .spacer{display:none}
   .walkhud .whelp span:not(.wfloor){display:none}.walkhud .whelp{justify-content:space-between}.walkpad{bottom:52px;right:8px}.choices,.steps3,.qform{grid-template-columns:1fr}.hint{display:none}.ttl{min-width:0}header p{display:none}}
 
+/* ---------- letisztult felület: egységes lekerekítés, finom átmenetek, kapcsolók, lebegő eszközök a nézetben ---------- */
+:root{--paper:#F4F5F4;--line:#DDE1E3;--hl:#EDF1F6;--r:10px}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--paper:#0F1316;--line:#2A3137;--hl:#1F2A36}}
+:root[data-theme="dark"]{--paper:#0F1316;--line:#2A3137;--hl:#1F2A36}
+body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1{font-size:18px;letter-spacing:-.015em}h2{font-size:12.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--ink2);margin-bottom:10px}
+.dlg h2,.curcard b{text-transform:none;letter-spacing:0;color:var(--ink)}
+.btn,.opt,.chip,.tabs button,.hitem,.choice,.sbtn{transition:background-color .15s,border-color .15s,color .15s,box-shadow .15s,transform .1s}
+.btn:hover:not(:disabled),.opt:hover,.hitem:hover{border-color:var(--ink2)}.btn:active:not(:disabled),.sbtn:active{transform:scale(.97)}
+.btn.primary:hover{filter:brightness(1.08);border-color:var(--accent)}
+.seg .btn:hover:not([aria-pressed="true"]){background:var(--hl)}
+.btn[aria-pressed="true"]{border-color:var(--line);box-shadow:inset 0 0 0 1px var(--ink2)}.seg .btn[aria-pressed="true"]{box-shadow:none}
+.stage{border-radius:var(--r);border-color:var(--line)}aside .panel{border-radius:var(--r);padding:14px 16px}
+.stage:fullscreen{border:0;border-radius:0;height:100vh!important;width:100vw}
+.tabs{gap:2px;padding:3px;border:1px solid var(--line);border-radius:var(--r);background:var(--sheet);box-shadow:0 0 0 6px var(--paper)}
+.tabs button{border:0;background:transparent;border-radius:7px;padding:7px 4px}.tabs button:hover{color:var(--ink)}
+.tabs button[aria-selected="true"]{background:var(--hl);border:0}
+.opt[aria-pressed="true"]{border-color:var(--ink2);box-shadow:inset 0 0 0 1px var(--ink2)}
+.chip{border-radius:50%;width:28px;height:28px}.chip:hover{transform:scale(1.08)}
+input[type=range]{accent-color:var(--accent)}
+.tog{padding:5px 0;cursor:pointer}
+.tog input{appearance:none;-webkit-appearance:none;flex:none;width:32px;height:18px;border-radius:9px;background:var(--line);position:relative;cursor:pointer;margin:0;transition:background-color .15s}
+.tog input::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.tog input:checked{background:var(--accent)}.tog input:checked::after{transform:translateX(14px)}
+.sunbar,.ohud,.walkhud .whelp{border-radius:var(--r)}
+.sunbar .btn.icon{min-width:30px;padding:4px 7px;font-size:11px;height:28px}
+.toast{border-radius:var(--r);box-shadow:0 6px 24px rgba(0,0,0,.18)}.dlg{border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.25)}.dlg::backdrop{backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+aside,.views{scrollbar-color:var(--line) transparent}
+.loading{gap:12px;grid-auto-flow:column;justify-content:center}.loading::before{content:"";width:16px;height:16px;border-radius:50%;border:2px solid rgba(42,58,70,.25);border-top-color:#2a3a46;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.stools{position:absolute;right:10px;top:10px;z-index:2;display:flex;flex-direction:column;gap:6px}
+.sbtn{width:34px;height:34px;display:grid;place-items:center;padding:0;border:1px solid var(--line);border-radius:9px;background:color-mix(in srgb,var(--sheet) 88%,transparent);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:var(--ink);cursor:pointer}
+.sbtn:hover{border-color:var(--ink2)}.sbtn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.sbtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+body.walking .stools,body.touring .stools,#measurehud:not([hidden])~.stools{display:none}
+.costrow{display:grid;grid-template-columns:1fr 110px;gap:8px 10px;font-size:13px;color:var(--ink2);margin-bottom:10px}.costrow label{display:flex;flex-direction:column;gap:3px;min-width:0}
+.costrow select,.costrow input{font:inherit;font-size:13.5px;padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--sheet);color:var(--ink);width:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+@media (max-width:640px){.sbtn{width:32px;height:32px}.stools{right:6px;top:6px}}
 </style>
 </head>
 <body>
@@ -161,6 +204,7 @@ body.placing .stage canvas{cursor:crosshair}
   <div class="hact">
     <button class="btn icon" id="bUndo" title="Visszavonás (Ctrl+Z)" aria-label="Visszavonás" disabled><svg viewBox="0 0 24 24" aria-hidden="true" style="margin:0"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
     <button class="btn icon" id="bRedo" title="Újra (Ctrl+Shift+Z)" aria-label="Újra" disabled><svg viewBox="0 0 24 24" aria-hidden="true" style="margin:0"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/></svg></button>
+    <button class="btn icon" id="bTheme" aria-label="Téma váltása"><svg viewBox="0 0 24 24" aria-hidden="true" style="margin:0"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor"/></svg></button>
     <button class="btn" id="bHelp">Súgó</button>
     <button class="btn primary" id="bNew"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">Új ház</span></button>
   </div>
@@ -182,11 +226,17 @@ body.placing .stage canvas{cursor:crosshair}
       <div class="tfade" id="tourfade" aria-hidden="true"></div>
       <div class="ohud" id="measurehud" hidden><span id="measureMsg">Kattints az első pontra</span><span class="spacer"></span><button class="btn" id="measureClear">Törlés</button><button class="btn" id="measureDone">Kész</button></div>
       <div class="ohud thud" id="tourhud" hidden><div class="tcap" aria-live="polite"><b id="tourCap"></b><span id="tourSub"></span></div><span class="spacer"></span><button class="btn" id="tourNext" title="Következő" aria-label="Következő">›</button><button class="btn" id="tourStop">Leállítás</button><div class="tprog"><i id="tourBar"></i></div></div>
+      <div class="stools" id="stools">
+        <button class="sbtn" id="bCompass" title="Észak iránya · kattintásra felülnézet" aria-label="Iránytű, felülnézet"><svg id="cmpN" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l4 9.5H8z" fill="#E5484D" stroke="none"/><path d="M12 21.5L8 12h8z" fill="currentColor" stroke="none" opacity=".3"/></svg></button>
+        <button class="sbtn" id="bSpin" aria-pressed="false" title="Lassú körbeforgatás (R)" aria-label="Körbeforgatás"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 11-2.6-5.9"/><path d="M20 4v5h-5"/></svg></button>
+        <button class="sbtn" id="bFull" aria-pressed="false" title="Teljes képernyő (F)" aria-label="Teljes képernyő"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      </div>
       <div class="walkhud" id="walkhud" hidden>
         <div class="whelp"><span class="wfloor" id="walkfloor">Kert</span><span>Kattints a padlóra, és odasétálsz · húzással nézel körbe · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> vagy nyilak · <kbd>Shift</kbd> gyorsabb</span><button class="btn" id="walkExit">Kilépés (Esc)</button></div>
         <div class="walkpad" id="walkpad" aria-label="Mozgás"><button data-k="fw" aria-label="Előre">▲</button><button data-k="tl" aria-label="Balra fordulás">⟲</button><button data-k="bw" aria-label="Hátra">▼</button><button data-k="tr" aria-label="Jobbra fordulás">⟳</button></div>
       </div>
       <div class="sunbar" aria-label="Napjárás">
+        <button class="btn icon" id="bSunPlay" aria-pressed="false" title="A nap járásának lejátszása (P)" aria-label="A nap járásának lejátszása">▶</button>
         <label for="season" class="sr">Évszak</label>
         <select id="season"><option value="23.44">Nyár, jún. 21.</option><option value="0" selected>Tavasz, ősz</option><option value="-23.44">Tél, dec. 21.</option></select>
         <label for="hour" class="sr">Időpont</label>
@@ -227,6 +277,11 @@ body.placing .stage canvas{cursor:crosshair}
         <label class="wide">Hajlásszög <span class="pitch"><input type="range" id="roofPitch" min="10" max="50" step="1" value="30"><output id="pitchOut">30°</output></span></label></div>
         <details class="more"><summary id="roofsum">Nyeregtető 30°</summary><p class="desc" id="roofdesc"></p></details></section>
       <section class="panel"><h2>Méretek</h2><dl class="kv" id="dims"></dl></section>
+      <section class="panel"><h2>Becslés</h2><div class="costrow">
+        <label>Kivitelezés szintje <select id="costTier"><option value="550">Szerkezetkész</option><option value="950" selected>Kulcsrakész</option><option value="1350">Prémium</option><option value="">Egyedi</option></select></label>
+        <label>ezer Ft/m² <input id="costUnit" inputmode="numeric" value="950" maxlength="5"></label></div>
+        <dl class="kv" id="estim"></dl>
+        <p class="note">Tájékoztató nagyságrend, nem árajánlat: az egységárat írd át a saját ajánlataid szerint. A napelem hozama déli tájolású, árnyékmentes tetőre vonatkozik (kb. 1150 kWh/kWp évente).</p></section>
       <details class="panel"><summary>Nyílászárók</summary><dl class="kv" id="openlist"></dl>
         <p class="note">Szélesség × magasság; a „+20” a redőnytok magassága.</p></details>
       <details class="panel"><summary>Megjegyzések</summary><div id="notes"></div></details>
@@ -271,6 +326,7 @@ body.placing .stage canvas{cursor:crosshair}
       <tr><td>Bemutató</td><td>a <b>▶ Bemutató</b> gomb végigvezet a házon kívül és belül; a nézetbe kattintva vagy <kbd>Esc</kbd>-kel megáll ott, ahol éppen jár</td></tr>
       <tr><td>Mérés</td><td>a vonalzó gomb után kattints két pontra (fal, padló, bútor, kert); a távolság mellett a vízszintes és a magassági eltérést is mutatja; <kbd>Esc</kbd> vagy <b>Kész</b> befejezés</td></tr>
       <tr><td>Belső nézetek</td><td>a modell fölötti gombok: Kész ház, Tető nélkül, Földszint, Tetőtér</td></tr>
+      <tr><td>Gyorsbillentyűk</td><td><kbd>1</kbd>–<kbd>9</kbd> nézetek · <kbd>G</kbd> séta · <kbd>M</kbd> mérés · <kbd>R</kbd> körbeforgatás · <kbd>P</kbd> a nap járása · <kbd>F</kbd> teljes képernyő · <kbd>T</kbd> téma</td></tr>
       <tr><td>Visszavonás</td><td>a fejléc visszanyíl gombja vagy <kbd>Ctrl</kbd>+<kbd>Z</kbd></td></tr>
       <tr><td>Mentés</td><td>a böngésző mindent megjegyez; fájlba a <b>Házaim</b> fülön menthetsz</td></tr></tbody></table>
     <div class="dlgfoot"><button class="btn" id="helpNew">Új ház készítése</button><button class="btn primary" id="helpOk" autofocus>Kezdjük</button></div></div>
@@ -1627,7 +1683,7 @@ function updateInfo(){const R=H.roof,rr=info.ridge-FL,pv=S.opt.pv&&R.type!=="fla
   const facts=(H.meta.facts||[[`Külső méret`,`${fmt(BB.x1-BB.x0)} × ${fmt(BB.z1-BB.z0)} m`],["Beépített terület",`bruttó ${fmt(area2(H.walls.map(w=>w.a)),1)} m²`],["Földszint",`belmagasság ${fmt(H.levels.ceiling)} m, a terep felett ${fmt(FL)} m`],["Koszorú",`+${fmt(H.levels.wallTop)} m`]]).slice();
   const set=(k,v)=>{const i=facts.findIndex(f=>f[0]===k);if(i>=0)facts[i]=[k,v];else facts.push([k,v]);};
   if(R.type==="flat")set("Tető",`lapostető, +${fmt(rr)} m`);else{set("Gerinc",`+${fmt(rr)} m, a terep felett ${fmt(info.ridge)} m`);set("Tetőhajlás",`${R.pitch}°`);}
-  document.getElementById("dims").innerHTML=facts.map(f=>`<dt>${esc(f[0])}</dt><dd>${esc(f[1])}</dd>`).join("")+(pv?`<dt>Napelemek</dt><dd>${info.pv} panel, kb. ${fmt(info.pv*0.43,1)} kWp; elférne kb. ${info.max}</dd>`:"");}
+  document.getElementById("dims").innerHTML=facts.map(f=>`<dt>${esc(f[0])}</dt><dd>${esc(f[1])}</dd>`).join("")+(pv?`<dt>Napelemek</dt><dd>${info.pv} panel, kb. ${fmt(info.pv*0.43,1)} kWp; elférne kb. ${info.max}</dd>`:"");extrasInfo();}
 function houseTexts(){const m=H.meta;document.getElementById("title").textContent=m.title;document.title=m.title;document.getElementById("subtitle").textContent=m.subtitle||"";
   const notes=m.openingNotes||H.openings.map(o=>[`${/^gable/.test(o.wall)?"Oromfal":"Fal"} ${o.wall.replace(/^gable\d*-/,"")}`,`${Math.round((o.to-o.from)*100)} × ${Math.round((o.head-o.sill)*100)} cm${o.box?` + ${Math.round(o.box*100)}`:""}, ${o.type==="window"?`parapet ${Math.round(o.sill*100)} cm`:{slide:"tolóajtó",door:"erkélyajtó",front:"bejárati ajtó"}[o.type]||o.type}`]);
   document.getElementById("openlist").innerHTML=notes.map(f=>`<dt>${esc(f[0])}</dt><dd>${esc(f[1])}</dd>`).join("");
@@ -2239,7 +2295,7 @@ function resize(){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)retur
 function initAO(){if(!SSAOPass)return;try{const z=aoSize();ao=new SSAOPass(scene,camera,z[0],z[1]);ao.kernelRadius=0.55;ao.minDistance=0.00002;ao.maxDistance=0.0018;}catch(e){ao=null;}}
 /* a sarkok árnyalása visszafogottan (AO_MAX) és megállás után fokozatosan erősödve; a fokozás képkockái a már kiszámolt árnyalást használják újra */
 const AO_MAX=0.35,AO_FADE=450;let aoMix=null;
-function renderFrame(hq=true,k=1,reuse=false){measScale();if(shadowsDirty){renderer.shadowMap.needsUpdate=true;shadowsDirty=false;}renderer.setRenderTarget(null);renderer.render(scene,camera);
+function renderFrame(hq=true,k=1,reuse=false){measScale();extrasFrame();if(shadowsDirty){renderer.shadowMap.needsUpdate=true;shadowsDirty=false;}renderer.setRenderTarget(null);renderer.render(scene,camera);
   if(!hq||!ao||!S.opt.ao||WK.on)return;   /* sétánál közelről az árnyalás elmosódna */
   if(!aoMix)aoMix=new THREE.ShaderMaterial({uniforms:{tDiffuse:{value:null},strength:{value:1}},depthTest:false,depthWrite:false,transparent:true,blending:THREE.CustomBlending,blendSrc:THREE.DstColorFactor,blendDst:THREE.ZeroFactor,blendSrcAlpha:THREE.DstAlphaFactor,blendDstAlpha:THREE.ZeroFactor,
     vertexShader:"varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
@@ -2278,6 +2334,66 @@ const LOOP=()=>{const now=performance.now(),dt=Math.min(0.05,(now-lastT)/1000);l
   if(moving)lastMove=now;const still=now-lastMove>250,settle=lowQ&&still;if(settle)aoT0=now;const fading=still&&now-aoT0<AO_FADE+40;
   if(!dirty&&!settle&&!fading)return;const reuse=!dirty&&!settle;dirty=false;lowQ=!still;renderFrame(still,Math.min(1,(now-aoT0)/AO_FADE),reuse);};
 renderer.setAnimationLoop(LOOP);
+
+/* ---------- kiegészítők: téma, teljes képernyő, iránytű, körbeforgatás, a nap járásának lejátszása, gyorsbillentyűk, költség- és napelembecslés ----------
+   A main.js után fűződik ugyanabba a modulba. A két felül lévő függvényt a main.js hívja (updateInfo, renderFrame), ezért csak a DOM-ból és a main.js állapotából olvasnak. */
+
+/* becslés a Ház adatai fülön: bruttó alapterület (beépített tetőtérrel 0,6-szoros szorzóval) × egységár; napelemnél éves hozam */
+function extrasInfo(){const el=document.getElementById("estim");if(!el)return;
+  const c=store.get("haz3d:cost")||{},unit=Math.max(0,+c.unit||950),g=area2(H.walls.map(w=>w.a)),a=g*(H.attic?1.6:1),rows=[];
+  rows.push(["Számított terület",`${fmt(a,0)} m²${H.attic?" (földszint + tetőtér)":""}`]);
+  rows.push(["Építési költség",`kb. ${fmt(a*unit/1000,1)} millió Ft`]);
+  const n=S.opt.pv&&H.roof.type!=="flat"?info.pv:0;
+  if(n){const kwp=n*0.43,kwh=kwp*1150;rows.push(["Napelem hozama",`kb. ${fmt(Math.round(kwh/100)/10,1)} MWh/év (${fmt(kwp,1)} kWp)`]);rows.push(["Megtakarítás",`kb. ${fmt(Math.round(kwh*70/1000),0)} ezer Ft/év, 70 Ft/kWh áron`]);}
+  else rows.push(["Napelem","kapcsold be a Megjelenés fülön a hozam becsléséhez"]);
+  el.innerHTML=rows.map(r=>`<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join("");}
+
+/* iránytű: az észak iránya a képernyőn; a kamera előre- és felfelé mutató vektorának vízszintes vetülete adja a „fel" irányt (felülnézetben is jó) */
+function extrasFrame(){const el=document.getElementById("cmpN");if(!el)return;const m=camera.matrixWorld.elements,ux=m[4]-m[8],uz=m[6]-m[10],l=Math.hypot(ux,uz)||1;
+  const rot=(H.meta.rotation??0)*Math.PI/180,nx=-Math.sin(rot),nz=-Math.cos(rot),fx=ux/l,fz=uz/l;
+  const a=Math.round(Math.atan2(nx*-fz+nz*fx,nx*fx+nz*fz)*180/Math.PI);if(a!==extrasFrame.a){extrasFrame.a=a;el.style.transform=`rotate(${a}deg)`;}}
+
+{const $=id=>document.getElementById(id),root=document.documentElement;
+  /* téma: automatikus → világos → sötét */
+  const TH=[null,"light","dark"],THN={null:"automatikus",light:"világos",dark:"sötét"};
+  const setTheme=t=>{if(t)root.dataset.theme=t;else delete root.dataset.theme;store.set("haz3d:theme",t);$("bTheme").title=`Téma: ${THN[t]} (T)`;};
+  setTheme(TH.includes(store.get("haz3d:theme"))?store.get("haz3d:theme"):null);
+  $("bTheme").onclick=()=>{const t=TH[(TH.indexOf(root.dataset.theme||null)+1)%3];setTheme(t);toast(`Téma: ${THN[t]}`);};
+
+  /* teljes képernyő (iPhone-on a böngésző nem engedi: ott a gomb nem látszik) */
+  const fsOk=!!(stage.requestFullscreen&&document.fullscreenEnabled);$("bFull").hidden=!fsOk;
+  const full=()=>{if(!fsOk)return;if(document.fullscreenElement)document.exitFullscreen();else stage.requestFullscreen().catch(()=>{});};
+  $("bFull").onclick=full;document.addEventListener("fullscreenchange",()=>$("bFull").setAttribute("aria-pressed",!!document.fullscreenElement));
+
+  /* lassú körbeforgatás; a nézet megfogása, séta vagy bemutató leállítja */
+  const spin=on=>{controls.autoRotate=on;controls.autoRotateSpeed=1.1;$("bSpin").setAttribute("aria-pressed",on);if(on)goal=null;camMoved();};
+  $("bSpin").onclick=()=>{if(WK.on||TOUR.on)return;spin(!controls.autoRotate);};
+  controls.addEventListener("start",()=>{if(controls.autoRotate)spin(false);});
+  $("bWalk").addEventListener("click",()=>spin(false),true);$("views").addEventListener("click",()=>spin(false),true);
+
+  /* iránytű: kattintásra felülnézet (ha a háznak van ilyen nézete) */
+  $("bCompass").onclick=()=>{const b=document.querySelector('#views [data-v="site"],#views [data-v="top"]');if(b)b.click();};
+
+  /* a nap járása: az időcsúszka magától halad; a környezeti fény csak megálláskor számolódik újra */
+  let sunT=0,sunLast=0;const sunBtn=$("bSunPlay");
+  const sunStop=()=>{if(!sunT)return;cancelAnimationFrame(sunT);sunT=0;sunBtn.textContent="▶";sunBtn.setAttribute("aria-pressed",false);applySun(true);};
+  const sunTick=now=>{sunT=requestAnimationFrame(sunTick);if(now-sunLast<40)return;sunLast=now;let h=parseFloat(hourEl.value)+0.05;if(h>21)h=4;hourEl.value=h;applySun(false);};
+  sunBtn.onclick=()=>{if(sunT)return sunStop();sunBtn.textContent="❚❚";sunBtn.setAttribute("aria-pressed",true);sunT=requestAnimationFrame(sunTick);};
+  hourEl.addEventListener("pointerdown",sunStop);$("season").addEventListener("change",()=>{if(sunT){sunStop();}});
+
+  /* költségbecslés: szint és egységár, a böngésző megjegyzi */
+  const tier=$("costTier"),unitEl=$("costUnit"),c0=store.get("haz3d:cost")||{};
+  if(c0.unit){unitEl.value=c0.unit;tier.value=[...tier.options].some(o=>+o.value===+c0.unit)?String(c0.unit):"";}
+  const costSave=()=>{store.set("haz3d:cost",{unit:Math.max(0,parseFloat(String(unitEl.value).replace(",","."))||0)});extrasInfo();};
+  tier.onchange=()=>{if(tier.value){unitEl.value=tier.value;costSave();}};unitEl.oninput=()=>{tier.value=[...tier.options].some(o=>o.value===unitEl.value)?unitEl.value:"";costSave();};
+  extrasInfo();
+
+  /* gyorsbillentyűk (séta közben a séta billentyűi élnek) */
+  addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey||/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)||document.querySelector("dialog[open]"))return;
+    const k=e.key.toLowerCase();if(k==="f")return full();if(k==="t")return $("bTheme").click();if(WK.on||TOUR.on)return;
+    if(k>="1"&&k<="9"){const b=document.querySelectorAll("#views [data-v]")[+k-1];if(b){b.click();b.scrollIntoView({block:"nearest",inline:"nearest"});}}
+    else if(k==="m")$("bMeasure").click();else if(k==="r")$("bSpin").click();else if(k==="p")sunBtn.click();else if(k==="g")$("bWalk").click();else if(k==="?")$("bHelp").click();});
+}
 
 </script>
 </body>
