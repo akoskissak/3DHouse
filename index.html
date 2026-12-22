@@ -238,7 +238,7 @@ body.walking .stools,body.touring .stools,#measurehud:not([hidden])~.stools{disp
       <div class="sunbar" aria-label="Napjárás">
         <button class="btn icon" id="bSunPlay" aria-pressed="false" title="A nap járásának lejátszása (P)" aria-label="A nap járásának lejátszása">▶</button>
         <label for="season" class="sr">Évszak</label>
-        <select id="season"><option value="23.44">Nyár, jún. 21.</option><option value="0" selected>Tavasz, ősz</option><option value="-23.44">Tél, dec. 21.</option></select>
+        <select id="season"><option value="6-21">Nyár, jún. 21.</option><option value="3-20" selected>Tavasz, márc. 20.</option><option value="12-21">Tél, dec. 21.</option></select>
         <label for="hour" class="sr">Időpont</label>
         <input type="range" id="hour" min="4" max="21" step="0.25" value="15">
         <span class="sunread" id="sunread"></span>
@@ -435,7 +435,7 @@ const DEFAULT_HOUSE={
  format:"haz3d-house",version:1,id:"default",
  meta:{title:"A ház külső terve 3D-ben",
   subtitle:"A tervek alapján: 9,20 × 12,55 m, földszint és tetőtér, 30°-os nyeregtető, ±0,00 = 81,20 m. Minden változtatás azonnal látszik a modellen.",
-  lat:46,rotation:6,
+  lat:46,lon:20,rotation:6,
   facts:[["Külső méret","9,20 × 12,55 m, terasszal 15,45 m"],["Alapterület","bruttó 135 m², földszint nettó 110,04 m²"],["±0,00","81,20 m; a terep 80,70 m, −0,50"],
    ["Földszint","belmagasság 2,72 m"],["Tetőtér padlója","+2,92 m"],["Koszorú","+3,37 m"],["Gerinc","+6,32 m, a terep felett 6,82 m"],["Tetőhajlás","30°"],
    ["Telek","690 m², beépítettség 19,57%, zöldfelület 67,34%"],["Előkert","4,00 m a szabályozási vonaltól"],["Oldaltávolság","nyugat 1,00 m, kelet kb. 5,1 m"]],
@@ -615,6 +615,480 @@ const DEFAULT_HOUSE={
   meshFence:true,waterLid:[4.7,15.85],dining:[5.6,-1.45],
   lawn:[[-0.95,-28.5,14.25,-4.0],[-0.95,13.6,9.15,16.3],[12.55,-3.9,14.25,16.3]],
   beds:{rect:[0.15,13.62,9.05,14.38],pots:[[3.2,-2.45],[8.35,-2.45]]},backdrop:true}};
+
+/* ---------- a ház adataiból számolt tiszta geometria: three.js és DOM nélkül ----------
+   Ezt használja a 3D modell építése (main.js) és a napfény-elemzés árnyékoló modellje (sunmodel.js) is, így a kettő ugyanabból a számításból
+   dolgozik, és nem térhet el egymástól. Koordináták: x kelet, y fel, z dél; az alaprajzi pontok [x, z]. */
+const wdir=w=>{const dx=w.b[0]-w.a[0],dz=w.b[1]-w.a[1],l=Math.hypot(dx,dz)||1;return{x:dx/l,z:dz/l,len:l};};
+const cross2=(p,q)=>p.x*q.z-p.z*q.x;
+const inRect=(p,r,e=0.002)=>p[0]>=r[0]-e&&p[0]<=r[2]+e&&p[1]>=r[1]-e&&p[1]<=r[3]+e;
+const pipt=(ring,x,z)=>{let c=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;};
+/* behúzott bejárat: helyi rendszer a nyitott oldalon, z a fülke mélysége felé */
+function recessFrame(r){const[x0,z0,x1,z1]=r.rect;return{N:{o:[x0,z0],d:[1,0],w:x1-x0,dp:z1-z0},E:{o:[x1,z0],d:[0,1],w:z1-z0,dp:x1-x0},S:{o:[x1,z1],d:[-1,0],w:x1-x0,dp:z1-z0},W:{o:[x0,z1],d:[0,-1],w:z1-z0,dp:x1-x0}}[r.open||"E"];}
+const GEO={
+  bbox(h){const xs=h.walls.map(w=>w.a[0]),zs=h.walls.map(w=>w.a[1]);return{x0:Math.min(...xs),x1:Math.max(...xs),z0:Math.min(...zs),z1:Math.max(...zs)};},
+  inRecess:(h,w)=>(h.recesses||[]).some(r=>inRect(w.a,r.rect)&&inRect(w.b,r.rect)),
+  /* a külső falak körvonalának eltolása falanként adott távolsággal (pozitív: befelé) */
+  offsetRing(h,off){const L=h.walls.map(w=>{const d=wdir(w),o=off(w);return{p:[w.a[0]-d.z*o,w.a[1]+d.x*o],d};});
+    return L.map((l,i)=>{const k=L[(i-1+L.length)%L.length],den=cross2(k.d,l.d);if(Math.abs(den)<1e-6)return l.p;
+      const s=((l.p[0]-k.p[0])*l.d.z-(l.p[1]-k.p[1])*l.d.x)/den;return[k.p[0]+k.d.x*s,k.p[1]+k.d.z*s];});},
+  /* egy külső fal a szomszédaival: homorú saroknál a fal a szomszéd vastagságával hosszabb (s0…s1 a fal mentén) */
+  wallExt(h,i){const n=h.walls.length,w=h.walls[i],pw=h.walls[(i-1+n)%n],nw=h.walls[(i+1)%n],d=wdir(w);
+    return{d,s0:cross2(wdir(pw),d)<-1e-6?-pw.t:0,s1:d.len+(cross2(d,wdir(nw))<-1e-6?nw.t:0)};},
+  /* fal felbontása tömör darabokra a nyílások körül: [kezdet, vég, alsó él, felső él]; ops: [kezdet, vég, alsó él, felső él] */
+  wallSegs(a,b,ops,top,bottom){const segs=[];let cur=a;ops.slice().sort((p,q)=>p[0]-q[0]).forEach(o=>{if(o[0]>cur)segs.push([cur,o[0],bottom,top]);segs.push([o[0],o[1],bottom,o[2]]);segs.push([o[0],o[1],o[3],top]);cur=o[1];});if(cur<b)segs.push([cur,b,bottom,top]);
+    return segs.filter(s=>!(s[3]-s[2]<0.005||s[1]-s[0]<0.005));},
+  /* tetőszárnyak: derékszögű alaprajznál a körvonalat téglalapokra bontja (a kis bemélyedéseket, pl. a behúzott bejáratot, a tető alá veszi);
+     minden szárny gerince a hosszabb oldalával párhuzamos, a keskenyebb szárny a szélesebbe fut bele, így a találkozásnál vápa képződik */
+  roofWings(h){const R=h.roof,BB=GEO.bbox(h),ring=h.walls.map(w=>w.a),r3=v=>Math.round(v*1000)/1000;
+    const one=()=>{const dx=BB.x1-BB.x0,dz=BB.z1-BB.z0;let ns=R.ridge!=="EW";if(R.type==="hip"&&(ns?dz<dx:dx<dz))ns=!ns;return[{r:[BB.x0,BB.z0,BB.x1,BB.z1],ns,ext:[0,0],out:[true,true],main:true}];};
+    if(Array.isArray(R.wings)&&R.wings.length)return R.wings.map((w,i)=>({r:w.rect,ns:w.ridge?w.ridge!=="EW":(w.rect[3]-w.rect[1])>=(w.rect[2]-w.rect[0]),ext:w.ext||[0,0],out:w.out||[true,true],main:i===0}));
+    if(h.walls.some(w=>Math.abs(w.a[0]-w.b[0])>0.002&&Math.abs(w.a[1]-w.b[1])>0.002))return one();
+    const xs=[...new Set(ring.map(p=>r3(p[0])))].sort((a,b)=>a-b),zs=[...new Set(ring.map(p=>r3(p[1])))].sort((a,b)=>a-b),nx=xs.length-1,nz=zs.length-1;
+    if(nx===1&&nz===1)return one();
+    const IN=[...Array(nx)].map((_,i)=>[...Array(nz)].map((_,j)=>pipt(ring,(xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2)));
+    /* a kis külső bemélyedéseket (legkisebb méret 1,6 m alatt) a tető alá veszi */
+    const seen=IN.map(c=>c.map(()=>false));
+    for(let i=0;i<nx;i++)for(let j=0;j<nz;j++){if(IN[i][j]||seen[i][j])continue;const comp=[],st=[[i,j]];seen[i][j]=true;
+      while(st.length){const[a,b]=st.pop();comp.push([a,b]);[[1,0],[-1,0],[0,1],[0,-1]].forEach(([da,db])=>{const u=a+da,v=b+db;if(u>=0&&v>=0&&u<nx&&v<nz&&!IN[u][v]&&!seen[u][v]){seen[u][v]=true;st.push([u,v]);}});}
+      const w=xs[Math.max(...comp.map(c=>c[0]))+1]-xs[Math.min(...comp.map(c=>c[0]))],d=zs[Math.max(...comp.map(c=>c[1]))+1]-zs[Math.min(...comp.map(c=>c[1]))];
+      if(Math.min(w,d)<1.6)comp.forEach(([a,b])=>IN[a][b]=true);}
+    /* mohó felbontás: mindig a legszélesebb (rövidebb oldala a leghosszabb), azon belül a legnagyobb, még le nem fedett téglalap; így L és T alaprajznál a szokásos keresztező tető adódik */
+    const cov=IN.map(c=>c.map(()=>false)),rects=[];
+    for(;;){let best=null;for(let i0=0;i0<nx;i0++)for(let j0=0;j0<nz;j0++)for(let i1=i0;i1<nx;i1++)for(let j1=j0;j1<nz;j1++){let ok=true;
+        for(let a=i0;a<=i1&&ok;a++)for(let b=j0;b<=j1;b++)if(!IN[a][b]||cov[a][b]){ok=false;break;}if(!ok)break;
+        const dx=xs[i1+1]-xs[i0],dz=zs[j1+1]-zs[j0],ar=dx*dz,wd=Math.min(dx,dz);if(!best||wd>best.wd+0.01||Math.abs(wd-best.wd)<=0.01&&ar>best.ar)best={i0,j0,i1,j1,ar,wd};}
+      if(!best)break;for(let a=best.i0;a<=best.i1;a++)for(let b=best.j0;b<=best.j1;b++)cov[a][b]=true;rects.push([xs[best.i0],zs[best.j0],xs[best.i1+1],zs[best.j1+1]]);}
+    if(rects.length<2)return one();
+    const ws=rects.map(r=>{const dx=r[2]-r[0],dz=r[3]-r[1];return{r,ns:dz>=dx,ext:[0,0],out:[true,true],wd:Math.min(dx,dz)};});
+    /* a szárny vége akkor rejtett, ha egy legalább olyan széles szárnyba ütközik: ott oromfal nélkül, a fél szélességével belefut */
+    const ov=(a0,a1,b0,b1)=>Math.min(a1,b1)-Math.max(a0,b0)>0.01,e=0.002;
+    ws.forEach(A=>{const[x0,z0,x1,z1]=A.r;ws.forEach(B=>{if(A===B||B.wd<A.wd-e)return;const[u0,v0,u1,v1]=B.r;
+      if(A.ns){if(Math.abs(v1-z0)<e&&ov(x0,x1,u0,u1)){A.out[0]=false;A.ext[0]=A.wd/2;}if(Math.abs(v0-z1)<e&&ov(x0,x1,u0,u1)){A.out[1]=false;A.ext[1]=A.wd/2;}}
+      else{if(Math.abs(u1-x0)<e&&ov(z0,z1,v0,v1)){A.out[0]=false;A.ext[0]=A.wd/2;}if(Math.abs(u0-x1)<e&&ov(z0,z1,v0,v1)){A.out[1]=false;A.ext[1]=A.wd/2;}}});});
+    ws.sort((a,b)=>(b.r[2]-b.r[0])*(b.r[3]-b.r[1])-(a.r[2]-a.r[0])*(a.r[3]-a.r[1]));ws[0].main=true;return ws;},
+  /* egy szárny oromfalai a külső végein; a fő szárnyé gable-N/S/E/W, a többié gable2-N stb. (k: a szárny melyik vége) */
+  wingGables(R,w,i){if(R.type!=="gable")return[];const[x0,z0,x1,z1]=w.r,tag=w.main?"":String(i+1),t=R.gableT||0.37;
+    const g=w.ns?[{id:`gable${tag}-N`,a:[x0,z0],b:[x1,z0]},{id:`gable${tag}-S`,a:[x1,z1],b:[x0,z1]}]:[{id:`gable${tag}-W`,a:[x0,z1],b:[x0,z0]},{id:`gable${tag}-E`,a:[x1,z0],b:[x1,z1]}];
+    return g.filter((q,k)=>w.out[k]).map(q=>Object.assign(q,{t}));},
+  /* a szárny helyi rendszere: x a gerincre merőleges (0…W), z a gerinc mentén (0…L); o a kezdőpont, d az x tengely iránya az alaprajzon.
+     Helyi (lx, lz) → alaprajz: [o.x + d.x·lx − d.z·lz, o.z + d.z·lx + d.x·lz] */
+  wingFrame(w){let[x0,z0,x1,z1]=w.r;const ns=w.ns;if(ns){z0-=w.ext[0];z1+=w.ext[1];}else{x0-=w.ext[0];x1+=w.ext[1];}
+    return{r:[x0,z0,x1,z1],W:ns?x1-x0:z1-z0,L:ns?z1-z0:x1-x0,o:[x0,ns?z0:z1],d:[ns?1:0,ns?0:-1]};},
+  /* egy tetőszárny sarokpontjai a helyi rendszerében, a tető alsó síkján: A, B, C, D az eresz sarkai, R1, R2 a gerinc végei; ye az eresz, yr a gerinc magassága */
+  roofLocal(R,W,L,w,EH){const T=Math.tan(R.pitch*Math.PI/180),hip=R.type==="hip",OV=R.eave,out=w.out,hp=[hip&&out[0],hip&&out[1]];
+    const za=out[0]?-(hip?OV:R.verge):0,zb=L+(out[1]?(hip?OV:R.verge):0),hw=W/2,ye=EH-OV*T,xe0=-OV,xe1=W+OV,yr=EH+hw*T;
+    return{hip,OV,RT:R.layer,out,hp,za,zb,hw,ye,xe0,xe1,yr,A:[xe0,ye,za],B:[xe1,ye,za],C:[xe1,ye,zb],D:[xe0,ye,zb],R1:[hw,yr,hp[0]?Math.min(hw,L/2):za],R2:[hw,yr,hp[1]?Math.max(L-hw,L/2):zb]};},
+  /* a terep feletti járható felületek (terasz, lépcsőfokok): {r: téglalap, y: magasság} */
+  terraceSup(h){const T=h.terrace,S=[];if(!T)return S;const FL=h.levels.floor,[x0,z0,x1,z1]=T.rect,DT=FL+(T.top||0);S.push({r:T.rect,y:DT});
+    const st=T.steps;if(st){for(let i=1;i<=st.n;i++){const y=DT*(st.n+1-i)/(st.n+1),a=(i-1)*st.depth,b=i*st.depth;
+      S.push({r:st.side==="W"?[x0-b,z0,x0-a,z1]:st.side==="N"?[x0,z0-b,x1,z0-a]:st.side==="S"?[x0,z1+a,x1,z1+b]:[x1+a,z0,x1+b,z1],y});}}return S;},
+  supY:(sup,x,z)=>sup.reduce((h,s)=>inRect([x,z],s.r,0)?Math.max(h,s.y):h,0),
+  /* a terasz fedése (pergola) hasábokként: [x0, y0, z0, x1, y1, z1, fajta]; fajta: p szerkezet, f oszloptalp, c fedődeszka */
+  pergola(h,stl,sup){const cv=h.terrace&&h.terrace.cover,B=[];if(!cv)return B;const FL=h.levels.floor,[c0,d0,c1,d1]=cv.rect,zP=cv.postZ,yT=FL+cv.height,ps=stl?0.05:0.07,bh=stl?0.16:0.22;
+    cv.posts.forEach(x=>{const b0=GEO.supY(sup,x,zP);B.push([x-ps,b0,zP-ps,x+ps,yT,zP+ps,"p"]);if(!stl)B.push([x-0.09,b0,zP-0.09,x+0.09,b0+0.1,zP+0.09,"f"]);});
+    B.push([c0,yT,d0,c1,yT+bh,d0+(stl?0.1:0.22),"p"],[c0,yT,d0,c0+(stl?0.1:0.14),yT+bh,d1,"p"],[c1-(stl?0.1:0.14),yT,d0,c1,yT+bh,d1,"p"]);
+    if(stl){for(let x=c0+0.34;x<c1-0.14;x+=0.25)B.push([x-0.02,yT+0.04,d0+0.1,x+0.02,yT+bh,d1,"p"]);}
+    else{for(let x=c0+0.74;x<c1-0.24;x+=0.6)B.push([x-0.035,yT+0.02,d0+0.02,x+0.035,yT+0.2,d1,"p"]);B.push([c0-0.06,yT+0.22,d0-0.08,c1+0.06,yT+0.26,d1,"c"]);}
+    return B;},
+  /* a belső lépcső fokai és pihenője tömör hasábokként a padlótól: [x0, z0, x1, z1, felső él] */
+  stairBoxes(h){const st=h.interior&&h.interior.stairs,B=[];if(!st)return B;const FL=h.levels.floor,rs=h.levels.upper/st.rises;
+    st.parts.forEach(p=>{if(p.type==="landing"){const r=p.rect;B.push([r[0],r[1],r[2],r[3],FL+p.rise*rs]);return;}
+      const[sx,sz]=p.start,w=p.width,t=p.tread;for(let i=0;i<p.steps;i++){const y=FL+(p.first+i)*rs;
+        B.push(p.dir==="E"?[sx+i*t,sz,sx+(i+1)*t,sz+w,y]:p.dir==="W"?[sx-(i+1)*t,sz,sx-i*t,sz+w,y]:p.dir==="N"?[sx,sz-(i+1)*t,sx+w,sz-i*t,y]:[sx,sz+i*t,sx+w,sz+(i+1)*t,y]);}});return B;}};
+
+/* ---------- napállás és helyi idő: tiszta számítás, three.js és DOM nélkül (Node-ban is tesztelhető: src/test/sun.test.mjs) ----------
+   Irányok a nézet koordináta-rendszerében: x kelet, y fel, z dél. A telek elforgatása (rotation): az alaprajz teteje ennyi fokkal tér el
+   az óramutató járása szerint a valódi északtól; alaprajzi azimut = valódi azimut − rotation. Az idő mindig a telek zónaideje (CET/CEST),
+   soha nem a böngészőé. */
+const SUN=(()=>{
+  const DEG=Math.PI/180;
+  /* alacsony pontosságú napállás-algoritmus (kb. 0,01°); az azimut a valódi északtól az óramutató járása szerint, radiánban */
+  function sunPosition(ms,lat,lon){
+    const d=ms/864e5+2440587.5-2451545.0;                    /* napok J2000 óta */
+    const g=(357.529+0.98560028*d)*DEG,q=280.459+0.98564736*d;
+    const L=(q+1.915*Math.sin(g)+0.020*Math.sin(2*g))*DEG,e=(23.439-0.00000036*d)*DEG;
+    const ra=Math.atan2(Math.cos(e)*Math.sin(L),Math.cos(L)),dec=Math.asin(Math.sin(e)*Math.sin(L));
+    const gmst=((18.697374558+24.06570982441908*d)%24+24)%24;
+    const H=gmst*15*DEG+lon*DEG-ra,phi=lat*DEG;
+    const alt=Math.asin(Math.sin(phi)*Math.sin(dec)+Math.cos(phi)*Math.cos(dec)*Math.cos(H));
+    const az=Math.atan2(-Math.cos(dec)*Math.sin(H),Math.sin(dec)*Math.cos(phi)-Math.cos(dec)*Math.sin(phi)*Math.cos(H));
+    return{alt,az:(az+2*Math.PI)%(2*Math.PI)};}
+  /* nyári időszámítás: március utolsó vasárnapjától október utolsó vasárnapjáig, mindkettő 01:00 UTC-kor vált */
+  function lastSundayUTC(y,m){const last=new Date(Date.UTC(y,m+1,0));return Date.UTC(y,m,last.getUTCDate()-last.getUTCDay(),1);}
+  function utcOffsetAt(ms,site){let off=site.utcOffset??1;
+    if(site.dst!==false){const y=new Date(ms).getUTCFullYear();if(ms>=lastSundayUTC(y,2)&&ms<lastSundayUTC(y,9))off+=1;}
+    return off;}
+  /* helyi óraidő (év, az év napja 1-től, percek éjféltől) → UTC ezredmásodperc */
+  function localToUTC(year,doy,minutes,site){const base=Date.UTC(year,0,doy)+minutes*6e4;
+    return base-utcOffsetAt(base-(site.utcOffset??1)*36e5,site)*36e5;}
+  /* a nap felé mutató egységvektor a nézet rendszerében: [x kelet, y fel, z dél] */
+  function sunDir(sp,rotDeg){const a=sp.az-(rotDeg||0)*DEG,c=Math.cos(sp.alt);return[Math.sin(a)*c,Math.sin(sp.alt),-Math.cos(a)*c];}
+  const at=(year,doy,minutes,site)=>sunPosition(localToUTC(year,doy,minutes,site),site.lat,site.lon);
+  /* napkelte, napnyugta (a napkorong közepe −0,833°-on), a legnagyobb napmagasság és ideje; percek helyi óraidőben, 2 perces lépésekkel.
+     rise/set null, ha a nap aznap nem kel fel vagy nem nyugszik le */
+  const RISE=-0.833*DEG;
+  function dayInfo(year,doy,site){let rise=null,set=null,maxAlt=-9,maxAt=0,pa=at(year,doy,0,site).alt;
+    for(let t=2;t<=1440;t+=2){const a=at(year,doy,t,site).alt,x=t-2+2*(RISE-pa)/((a-pa)||1e-12);
+      if(pa<RISE&&a>=RISE&&rise===null)rise=x;if(pa>=RISE&&a<RISE)set=x;if(a>maxAlt){maxAlt=a;maxAt=t;}pa=a;}
+    /* a delelés ideje finomítva: a csúcs körüli három pontra illesztett parabola */
+    const y0=at(year,doy,maxAt-2,site).alt,y2=at(year,doy,maxAt+2,site).alt,den=y0-2*maxAlt+y2;
+    if(den<0){const dx=0.5*(y0-y2)/den;maxAt+=2*dx;maxAlt-=0.25*(y0-y2)*dx;}
+    return{rise,set,maxAlt,maxAt,length:rise!==null&&set!==null?set-rise:maxAlt>RISE?1440:0};}
+  /* naptári segédek (szökőévvel) */
+  const doy=(year,month,day)=>Math.round((Date.UTC(year,month-1,day)-Date.UTC(year,0,0))/864e5);
+  const dateOf=(year,d)=>{const t=new Date(Date.UTC(year,0,d));return{month:t.getUTCMonth()+1,day:t.getUTCDate()};};
+  const daysIn=year=>doy(year,12,31);
+  /* a telek adatai a ház leírásából, alapértékekkel */
+  const site=h=>{const m=h&&h.meta||{};return{lat:m.lat??46,lon:m.lon??20,rotation:m.rotation??0,utcOffset:m.utcOffset??1,dst:m.dst!==false};};
+  return{DEG,sunPosition,utcOffsetAt,localToUTC,sunDir,at,dayInfo,doy,dateOf,daysIn,site};})();
+
+/* ---------- a napfény-elemzés árnyékoló modellje: tiszta számítás, three.js és DOM nélkül ----------
+   A közvetlen napfényt sugárpróbával számoljuk: egy pontból a nap felé indított sugár akkor ér ki az égre, ha semmi nem takarja.
+   A takaró formák (hasábok, háromszögek, gömbök) ugyanabból a házleírásból és ugyanazokkal a geometriai segédekkel (geom.js) készülnek,
+   mint a 3D modell, de mindig a teljes házat írják le, a nézetmódtól (tető nélkül, metszet) függetlenül.
+   Az üveg és az ablakkeret nem takar; a tömör bejárati ajtó, a tető és az oromfal igen. A bútorok nem takarnak. Koordináták: x kelet, y fel, z dél. */
+class Occluders{
+  constructor(){this.b=[];this.o=[];this.t=[];this.s=[];}
+  /* tengelyekkel párhuzamos hasáb két átellenes sarkával */
+  box(x0,y0,z0,x1,y1,z1){if(Math.abs(x1-x0)<1e-4||Math.abs(y1-y0)<1e-4||Math.abs(z1-z0)<1e-4)return;this.b.push(Math.min(x0,x1),Math.min(y0,y1),Math.min(z0,z1),Math.max(x0,x1),Math.max(y0,y1),Math.max(z0,z1));}
+  /* függőleges tengely körül elforgatott hasáb: (ax, az) kezdőpont, (dx, dz) egységirány az alaprajzon; u az irány mentén, v rá merőlegesen (−dz, dx) felé */
+  obox(ax,az,dx,dz,u0,u1,v0,v1,y0,y1){
+    if(Math.abs(dz)<1e-9)return dx>0?this.box(ax+u0,y0,az+v0,ax+u1,y1,az+v1):this.box(ax-u0,y0,az-v0,ax-u1,y1,az-v1);
+    if(Math.abs(dx)<1e-9)return dz>0?this.box(ax-v0,y0,az+u0,ax-v1,y1,az+u1):this.box(ax+v0,y0,az-u0,ax+v1,y1,az-u1);
+    if(Math.abs(u1-u0)<1e-4||Math.abs(v1-v0)<1e-4||Math.abs(y1-y0)<1e-4)return;
+    this.o.push(ax,az,dx,dz,Math.min(u0,u1),Math.min(y0,y1),Math.min(v0,v1),Math.max(u0,u1),Math.max(y0,y1),Math.max(v0,v1));}
+  /* falszakasz a tengelyvonalával és vastagságával */
+  seg(a,b,t,y0,y1){const dx=b[0]-a[0],dz=b[1]-a[1],l=Math.hypot(dx,dz);if(l<0.002||y1-y0<0.002)return;this.obox(a[0],a[1],dx/l,dz/l,0,l,-t/2,t/2,y0,y1);}
+  tri(a,b,c){this.t.push(a[0],a[1],a[2],b[0]-a[0],b[1]-a[1],b[2]-a[2],c[0]-a[0],c[1]-a[1],c[2]-a[2]);}
+  quad(a,b,c,d){this.tri(a,b,c);this.tri(a,c,d);}
+  sphere(x,y,z,r){this.s.push(x,y,z,r);}
+  finalize(){this.B=new Float64Array(this.b);this.O=new Float64Array(this.o);this.T=new Float64Array(this.t);this.S=new Float64Array(this.s);this.OD=new Float64Array(this.O.length/10*3);
+    this.count={boxes:(this.B.length/6)+(this.O.length/10),tris:this.T.length/9,spheres:this.S.length/4};return this;}
+  /* a pont egy hasáb belsejében van-e (pad ráhagyással) */
+  inside(x,y,z,pad=0){const B=this.B,O=this.O;
+    for(let i=0;i<B.length;i+=6)if(x>B[i]-pad&&x<B[i+3]+pad&&y>B[i+1]-pad&&y<B[i+4]+pad&&z>B[i+2]-pad&&z<B[i+5]+pad)return true;
+    for(let i=0;i<O.length;i+=10){const rx=x-O[i],rz=z-O[i+1],u=rx*O[i+2]+rz*O[i+3],v=-rx*O[i+3]+rz*O[i+2];
+      if(u>O[i+4]-pad&&u<O[i+7]+pad&&y>O[i+5]-pad&&y<O[i+8]+pad&&v>O[i+6]-pad&&v<O[i+9]+pad)return true;}
+    return false;}
+  /* a nap iránya (a nap felé mutató egységvektor); a sugárpróbák előtt egyszer kell beállítani */
+  setDir(dx,dy,dz){const inv=v=>1/(Math.abs(v)<1e-9?1e-9:v);this.dx=dx;this.dy=dy;this.dz=dz;this.ix=inv(dx);this.iy=inv(dy);this.iz=inv(dz);
+    const O=this.O,D=this.OD;for(let i=0,k=0;i<O.length;i+=10,k+=3){D[k]=inv(dx*O[i+2]+dz*O[i+3]);D[k+1]=this.iy;D[k+2]=inv(-dx*O[i+3]+dz*O[i+2]);}}
+  /* igaz, ha a pontból a nap felé indított sugár kiér az égre */
+  lit(px,py,pz){const B=this.B,ix=this.ix,iy=this.iy,iz=this.iz;
+    for(let i=0;i<B.length;i+=6){
+      let t1=(B[i]-px)*ix,t2=(B[i+3]-px)*ix,tmin=t1<t2?t1:t2,tmax=t1<t2?t2:t1;
+      t1=(B[i+1]-py)*iy;t2=(B[i+4]-py)*iy;if(t1>t2){const q=t1;t1=t2;t2=q;}if(t1>tmin)tmin=t1;if(t2<tmax)tmax=t2;if(tmax<tmin)continue;
+      t1=(B[i+2]-pz)*iz;t2=(B[i+5]-pz)*iz;if(t1>t2){const q=t1;t1=t2;t2=q;}if(t1>tmin)tmin=t1;if(t2<tmax)tmax=t2;
+      if(tmax>=tmin&&tmax>1e-6)return false;}
+    const O=this.O,D=this.OD;
+    for(let i=0,k=0;i<O.length;i+=10,k+=3){const rx=px-O[i],rz=pz-O[i+1],u=rx*O[i+2]+rz*O[i+3],v=-rx*O[i+3]+rz*O[i+2];
+      let t1=(O[i+4]-u)*D[k],t2=(O[i+7]-u)*D[k],tmin=t1<t2?t1:t2,tmax=t1<t2?t2:t1;
+      t1=(O[i+5]-py)*D[k+1];t2=(O[i+8]-py)*D[k+1];if(t1>t2){const q=t1;t1=t2;t2=q;}if(t1>tmin)tmin=t1;if(t2<tmax)tmax=t2;if(tmax<tmin)continue;
+      t1=(O[i+6]-v)*D[k+2];t2=(O[i+9]-v)*D[k+2];if(t1>t2){const q=t1;t1=t2;t2=q;}if(t1>tmin)tmin=t1;if(t2<tmax)tmax=t2;
+      if(tmax>=tmin&&tmax>1e-6)return false;}
+    const T=this.T,dx=this.dx,dy=this.dy,dz=this.dz;
+    for(let i=0;i<T.length;i+=9){const e1x=T[i+3],e1y=T[i+4],e1z=T[i+5],e2x=T[i+6],e2y=T[i+7],e2z=T[i+8];   /* Möller–Trumbore */
+      const hx=dy*e2z-dz*e2y,hy=dz*e2x-dx*e2z,hz=dx*e2y-dy*e2x,det=e1x*hx+e1y*hy+e1z*hz;if(det>-1e-12&&det<1e-12)continue;
+      const inv=1/det,sx=px-T[i],sy=py-T[i+1],sz=pz-T[i+2],u=(sx*hx+sy*hy+sz*hz)*inv;if(u<0||u>1)continue;
+      const qx=sy*e1z-sz*e1y,qy=sz*e1x-sx*e1z,qz=sx*e1y-sy*e1x,v=(dx*qx+dy*qy+dz*qz)*inv;if(v<0||u+v>1)continue;
+      if((e2x*qx+e2y*qy+e2z*qz)*inv>1e-4)return false;}
+    const S=this.S;
+    for(let i=0;i<S.length;i+=4){const ox=px-S[i],oy=py-S[i+1],oz=pz-S[i+2],b=ox*dx+oy*dy+oz*dz,disc=b*b-(ox*ox+oy*oy+oz*oz-S[i+3]*S[i+3]);
+      if(disc>0&&-b+Math.sqrt(disc)>0)return false;}
+    return true;}}
+
+const SUNM={Occluders,
+  /* egyszerű sokszög háromszögekre bontása (fülvágás); a pontok [x, z] */
+  triangulate(ring){const P=ring.slice(),out=[],area=P.reduce((s,p,i)=>{const q=P[(i+1)%P.length];return s+p[0]*q[1]-q[0]*p[1];},0);if(area<0)P.reverse();
+    const cr=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]),inT=(p,a,b,c)=>cr(a,b,p)>1e-9&&cr(b,c,p)>1e-9&&cr(c,a,p)>1e-9;
+    let guard=P.length*P.length+8;
+    while(P.length>3&&guard-->0){let cutAt=-1;for(let i=0;i<P.length;i++){const a=P[(i-1+P.length)%P.length],b=P[i],c=P[(i+1)%P.length];if(cr(a,b,c)<=1e-9)continue;
+        if(P.some(p=>p!==a&&p!==b&&p!==c&&inT(p,a,b,c)))continue;cutAt=i;out.push([a,b,c]);break;}
+      if(cutAt<0)cutAt=0;P.splice(cutAt,1);}
+    if(P.length===3)out.push([P[0],P[1],P[2]]);return out;},
+  /* a ház árnyékoló modellje. opt: terr fedett terasz, steel acél pergola, trees kert (fák, sövény, kerítés), rol redőnyök félig lent.
+     Visszaadja a kész modellt és a hibás nyílászárók listáját (issues), amelyeket nem lehetett külső falra tenni. */
+  build(h,opt={}){const occ=new Occluders(),issues=[],FL=h.levels.floor,EH=FL+h.levels.wallTop,CE=FL+h.levels.ceiling,R=h.roof,I=h.interior||{};
+    /* külső falak a nyílások körül, a lábazattal együtt (a terepig) */
+    const wings=GEO.roofWings(h),gableIds=new Set(wings.flatMap((w,i)=>GEO.wingGables(R,w,i).map(g=>g.id)));
+    const byWall={};(h.openings||[]).forEach(o=>{const w=h.walls.find(x=>x.id===o.wall),bad=why=>issues.push({wall:o.wall,from:o.from,to:o.to,type:o.type,why});
+      if(!w){if(!/^gable\d*-[NSEW]$/.test(o.wall))bad("nincs ilyen külső fal");else if(!gableIds.has(o.wall))bad("ezen az oldalon nincs oromfal");return;}
+      const len=wdir(w).len;if(!(o.to>o.from)||!(o.head>o.sill))return bad("a mérete nulla vagy negatív");
+      if(o.from<-0.005||o.to>len+0.005)return bad(`túlnyúlik a falon (a fal ${len.toFixed(2)} m hosszú)`);
+      if(FL+o.head>EH+0.005)return bad("a felső éle a koszorú fölé ér");
+      (byWall[o.wall]=byWall[o.wall]||[]).push(o);});
+    h.walls.forEach((w,i)=>{const{d,s0,s1}=GEO.wallExt(h,i);
+      const holes=(byWall[w.id]||[]).filter(o=>o.type!=="front").map(o=>[o.from,o.to,FL+o.sill,FL+o.head-(opt.rol&&o.box?(o.head-o.sill)*0.55:0)]);   /* a tömör bejárati ajtó takar; a félig leengedett redőny a nyílás felső 55%-át */
+      GEO.wallSegs(s0,s1,holes,EH,FL).forEach(s=>occ.obox(w.a[0],w.a[1],d.x,d.z,s[0],s[1],0,w.t,s[2],s[3]));
+      occ.obox(w.a[0],w.a[1],d.x,d.z,s0,s1,0,w.t,0,FL);});
+    /* behúzott bejárat: áthidaló, mennyezet, padló és lépcsőfokok (a méretek a main.js buildRecess függvényével egyeznek) */
+    (h.recesses||[]).forEach(r=>{const f=recessFrame(r),W=f.w,D=f.dp,bk=r.back||0.37,B=(u0,y0,v0,u1,y1,v1)=>occ.obox(f.o[0],f.o[1],f.d[0],f.d[1],u0,u1,v0,v1,y0,y1);
+      B(0,FL+r.lintel,0,W,EH,bk);B(0,FL+r.ceiling,bk,W,FL+r.lintel,D);B(0,0,0,W,FL+0.012,D+bk);
+      const st=r.steps||[];st.forEach((dd,k)=>B(-0.05,0,-dd,W+0.05,FL*(k+1)/(st.length+1),0));});
+    /* tető: minden szárny tetősíkjai alul és felül (a kettő között a rétegrend tömör), nyeregtetőnél az oromfalak a faluk felezősíkjában */
+    if(R.type==="flat"){const lay=R.layer||0.35;SUNM.triangulate(GEO.offsetRing(h,()=>-(R.eave??0.3))).forEach(t=>[EH,EH+lay].forEach(y=>occ.tri(...t.map(p=>[p[0],y,p[1]]))));}
+    else{const T=Math.tan(R.pitch*Math.PI/180),Cs=Math.cos(R.pitch*Math.PI/180);
+      wings.forEach((w,i)=>{
+        GEO.wingGables(R,w,i).forEach(g=>{const d=wdir(g),hh=d.len/2*T-0.03,nx=-d.z*g.t/2,nz=d.x*g.t/2;if(hh<=0.01)return;
+          occ.tri([g.a[0]+nx,EH,g.a[1]+nz],[g.b[0]+nx,EH,g.b[1]+nz],[(g.a[0]+g.b[0])/2+nx,EH+hh,(g.a[1]+g.b[1])/2+nz]);});
+        const F=GEO.wingFrame(w),q=GEO.roofLocal(R,F.W,F.L,w,EH),up=q.RT/Cs;
+        const P=(l,dy)=>[F.o[0]+F.d[0]*l[0]-F.d[1]*l[2],l[1]+dy,F.o[1]+F.d[1]*l[0]+F.d[0]*l[2]];
+        [0,up].forEach(dy=>{occ.quad(P(q.A,dy),P(q.D,dy),P(q.R2,dy),P(q.R1,dy));occ.quad(P(q.C,dy),P(q.B,dy),P(q.R1,dy),P(q.R2,dy));
+          if(q.hp[0])occ.tri(P(q.B,dy),P(q.A,dy),P(q.R1,dy));if(q.hp[1])occ.tri(P(q.D,dy),P(q.C,dy),P(q.R2,dy));});});}
+    /* belső falak, áthidalók, nyitott ajtólapok, lépcső, oszlopszerű tárgyak */
+    (I.walls||[]).forEach(w=>occ.seg(w.a,w.b,w.t,FL,CE));
+    (I.lintels||[]).forEach(w=>{if(FL+w.h<CE)occ.seg(w.a,w.b,w.t,FL+w.h,CE);});
+    (I.doors||[]).forEach(d=>occ.seg(d.a,d.b,0.04,FL,FL+Math.min(2.05,CE-FL)));
+    GEO.stairBoxes(h).forEach(b=>occ.box(b[0],FL,b[1],b[2],b[4],b[3]));
+    (I.objects||[]).forEach(o=>{if(o.shape==="cyl")occ.box(o.at[0]-o.r*0.89,FL,o.at[1]-o.r*0.89,o.at[0]+o.r*0.89,FL+o.h,o.at[1]+o.r*0.89);});
+    /* terasz, lépcsői és a fedése */
+    const sup=GEO.terraceSup(h);sup.forEach(s=>occ.box(s.r[0],0,s.r[1],s.r[2],s.y,s.r[3]));
+    if(opt.terr)GEO.pergola(h,!!opt.steel,sup).forEach(b=>occ.box(b[0],b[1],b[2],b[3],b[4],b[5]));
+    /* a telek: szomszédos épületek mindig; fák, sövény és az utcai kerítés csak akkor, ha a kert látszik */
+    const st=h.site||{};(st.buildings||[]).forEach(b=>occ.box(b.rect[0],0,b.rect[1],b.rect[2],b.h||6,b.rect[3]));
+    if(opt.trees){(st.trees||[]).forEach(t=>occ.sphere(t.at[0],t.h*0.55+t.r*0.75,t.at[1],t.r*0.85));
+      (st.hedges||[]).forEach(g=>{for(let x=g.x[0];x<g.x[1];x+=g.step)occ.sphere(x,g.r*0.75,g.z,g.r*0.9);});
+      const sf=st.streetFence;if(sf){sf.posts.forEach(x=>occ.box(x-0.17,0,sf.z-0.17,x+0.17,1.25,sf.z+0.17));
+        for(let k=0;k<sf.posts.length-1;k++){const a=sf.posts[k]+0.17,b=sf.posts[k+1]-0.17,kind=sf.segs[k]||"wall";
+          if(kind==="meter")occ.box(a-0.15,0,sf.z-0.18,b+0.15,1.25,sf.z+0.18);else occ.box(a,kind==="gate"?0.12:0,sf.z-0.03,b,1.1,sf.z+0.03);}}}
+    return{occ:occ.finalize(),issues};}};
+
+/* ---------- belső fény: a szobák szórt világítása térbeli rácson, three.js nélkül ----------
+   A ház adataiból 10 cm-es voxelmodellt épít, majd egy 25 cm-es rács minden belső pontjára kiszámolja, mennyi égbolt látszik onnan az ablakokon át,
+   mennyi fény jut oda a szobák lámpáiból, és ez a fény hogyan verődik tovább a falakról, a padlóról és a mennyezetről. Az eredmény rácspontonként
+   négy szám (elsőrendű gömbharmonikus): e(n) = v[0] + v[1]·nx + v[2]·ny + v[3]·nz; az 1 a teljesen szabad égboltnak felel meg.
+   Generátor: a hívó kis szeletekben futtatja, így a kezelés közben sem akad a kép. Csak az épület szerkezetétől függ, a napszaktól és a bútoroktól nem. */
+const LIGHT={VS:0.1,GS:0.25,
+  /* ami a számítást befolyásolja: ha ez nem változott, a régi eredmény marad érvényben */
+  key(h){const I=h.interior||{},A=h.attic||{};return JSON.stringify([h.walls,h.openings,h.levels,h.recesses,h.roof,I.walls,I.lintels,I.stairs,I.lights,A.hole,A.knee,A.walls,A.lintels,A.lights]);},
+  *bake(h,under){const VS=LIGHT.VS,GS=LIGHT.GS,BB=GEO.bbox(h),FL=h.levels.floor,EH=FL+h.levels.wallTop,CE=FL+h.levels.ceiling,AF=FL+h.levels.upper,A=h.attic,I=h.interior||{},attic=!!A&&h.roof.type!=="flat";
+    let top=CE;if(attic)for(let x=BB.x0;x<=BB.x1;x+=0.25)for(let z=BB.z0;z<=BB.z1;z+=0.5)top=Math.max(top,under(x,z));
+    const ox=BB.x0-0.3,oy=FL-0.2,oz=BB.z0-0.3,nx=Math.ceil((BB.x1-BB.x0+0.6)/VS),ny=Math.ceil((top+0.3-oy)/VS),nz=Math.ceil((BB.z1-BB.z0+0.6)/VS),vox=new Uint8Array(nx*ny*nz),id=(i,j,k)=>(k*ny+j)*nx+i;
+    /* elforgatott hasáb: a kezdőponttól d irányban u0…u1, rá merőlegesen (befelé) v0…v1 */
+    const slab=(a,d,u0,u1,v0,v1,y0,y1,val)=>{const P=[[u0,v0],[u1,v0],[u0,v1],[u1,v1]].map(([u,v])=>[a[0]+d.x*u-d.z*v,a[1]+d.z*u+d.x*v]),xs=P.map(p=>p[0]),zs=P.map(p=>p[1]);
+      const c=(v,o,n)=>Math.max(0,Math.min(n,Math.round((v-o)/VS))),i0=c(Math.min(...xs)-VS,ox,nx),i1=c(Math.max(...xs)+VS,ox,nx),k0=c(Math.min(...zs)-VS,oz,nz),k1=c(Math.max(...zs)+VS,oz,nz),j0=c(y0,oy,ny),j1=c(y1,oy,ny);
+      for(let k=k0;k<k1;k++)for(let i=i0;i<i1;i++){const x=ox+(i+0.5)*VS-a[0],z=oz+(k+0.5)*VS-a[1],u=x*d.x+z*d.z,v=z*d.x-x*d.z;if(u<u0||u>=u1||v<v0||v>=v1)continue;for(let j=j0;j<j1;j++)vox[id(i,j,k)]=val;}};
+    const seg=(w,y0,y1)=>{const d=wdir(w),t=Math.max(w.t,VS*1.01);slab(w.a,d,0,d.len,-t/2,t/2,y0,y1,1);};
+    /* padló, födém, tető oszloponként */
+    const ring=h.walls.map(w=>w.a),hl=A&&A.hole,col=new Uint8Array(nx*nz);
+    for(let k=0;k<nz;k++)for(let i=0;i<nx;i++){const x=ox+(i+0.5)*VS,z=oz+(k+0.5)*VS;if(!pipt(ring,x,z))continue;col[k*nx+i]=1;const hole=attic&&hl&&x>hl[0]&&x<hl[2]&&z>hl[1]&&z<hl[3],ru=attic?under(x,z)-0.03:CE;
+      for(let j=0;j<ny;j++){const y=oy+(j+0.5)*VS;if(y<FL||y>ru||(!hole&&y>CE&&(!attic||y<AF)))vox[id(i,j,k)]=1;}}
+    yield;
+    const wins=[],win=(a,d,o,t)=>{const w=o.to-o.from,hh=o.head-o.sill,nu=Math.max(2,Math.round(w/0.36)),nv=Math.max(2,Math.round(hh/0.36)),dA=w*hh/nu/nv;   /* üvegfelület mintapontokra bontva; a keretek kb. negyedét kitakarják */
+      for(let q=0;q<nu;q++)for(let r=0;r<nv;r++){const u=o.from+w*(q+0.5)/nu;wins.push([a[0]+d.x*u-d.z*t,FL+o.sill+hh*(r+0.5)/nv,a[1]+d.z*u+d.x*t,d.z,0,-d.x,dA*0.75]);}};
+    h.walls.forEach((w,i)=>{const{d,s0,s1}=GEO.wallExt(h,i),ops=h.openings.filter(o=>o.wall===w.id);
+      GEO.wallSegs(s0,s1,ops.map(o=>[o.from,o.to,FL+o.sill,FL+o.head]),EH,FL).forEach(s=>slab(w.a,d,s[0],s[1],0,w.t,s[2],s[3],1));ops.forEach(o=>win(w.a,d,o,0.08));});
+    (I.walls||[]).forEach(w=>seg(w,FL,CE));(I.lintels||[]).forEach(w=>seg(w,FL+w.h,CE));GEO.stairBoxes(h).forEach(b=>slab([b[0],b[1]],{x:1,z:0},0,b[2]-b[0],0,b[3]-b[1],FL,b[4],1));
+    if(attic){GEO.roofWings(h).forEach((w,i)=>GEO.wingGables(h.roof,w,i).forEach(g=>{const d=wdir(g);slab(g.a,d,0,d.len,0,g.t,EH,top+0.3,1);
+        h.openings.filter(o=>o.wall===g.id).forEach(o=>{slab(g.a,d,o.from,o.to,-0.1,g.t+0.05,FL+o.sill,FL+o.head,0);win(g.a,d,o,0.08);});}));
+      [...(A.knee||[]),...(A.walls||[])].forEach(w=>seg(w,AF,top));(A.lintels||[]).forEach(w=>seg(w,AF+w.h,top));
+      (h.roof.skylights||[]).forEach(s=>{const y=under(s.at[0],s.at[1]),dA=s.w*s.h/8;slab([s.at[0]-s.w/2,s.at[1]-s.h/2],{x:1,z:0},0,s.w,0,s.h,y-0.8,top+0.3,0);
+        for(let q=0;q<2;q++)for(let r=0;r<4;r++)wins.push([s.at[0]+s.w*(q/2-0.25),y+0.1,s.at[1]+s.h*((r+0.5)/4-0.5),0,1,0,dA*0.8]);});}
+    yield;
+    /* sugárkövetés a voxelrácson; a találat tengelye a felület irányát is megadja */
+    let hx=0,hy=0,hz=0,hax=0;
+    const march=(px,py,pz,dx,dy,dz,len)=>{px=(px-ox)/VS;py=(py-oy)/VS;pz=(pz-oz)/VS;len/=VS;let i=Math.floor(px),j=Math.floor(py),k=Math.floor(pz);const sx=dx>0?1:-1,sy=dy>0?1:-1,sz=dz>0?1:-1,ax=Math.abs(1/dx),ay=Math.abs(1/dy),az=Math.abs(1/dz);
+      let tx=(dx>0?i+1-px:px-i)*ax,ty=(dy>0?j+1-py:py-j)*ay,tz=(dz>0?k+1-pz:pz-k)*az,t=0;
+      for(;;){if(tx<ty&&tx<tz){t=tx;tx+=ax;i+=sx;hax=0;}else if(ty<tz){t=ty;ty+=ay;j+=sy;hax=1;}else{t=tz;tz+=az;k+=sz;hax=2;}
+        if(t>=len||i<0||j<0||k<0||i>=nx||j>=ny||k>=nz)return false;if(vox[(k*ny+j)*nx+i]){hx=ox+(px+dx*t)*VS;hy=oy+(py+dy*t)*VS;hz=oz+(pz+dz*t)*VS;return true;}}};
+    /* rácspontok: csak a ház belső, levegős pontjai számolódnak */
+    const gx=Math.ceil((BB.x1-BB.x0)/GS)+1,gz=Math.ceil((BB.z1-BB.z0)/GS)+1,gy=Math.ceil((top-FL)/GS)+1,N=gx*gy*gz,o=[BB.x0,FL+0.02,BB.z0],pts=[],slot=new Int32Array(N).fill(-1);
+    for(let k=0;k<gz;k++)for(let j=0;j<gy;j++)for(let i=0;i<gx;i++){const x=o[0]+i*GS,y=o[1]+j*GS,z=o[2]+k*GS,a=Math.floor((x-ox)/VS),b=Math.floor((y-oy)/VS),c=Math.floor((z-oz)/VS);if(b>=ny||!col[c*nx+a]||vox[id(a,b,c)])continue;const g=(k*gy+j)*gx+i;slot[g]=pts.length/4;pts.push(x,y,z,g);}
+    const n=pts.length/4,D=new Float32Array(n*8),lamps=[];
+    (I.lights||[]).forEach(L=>lamps.push([L,FL,CE]));if(attic)(A.lights||[]).forEach(L=>lamps.push([L,AF,null]));
+    const LP=lamps.map(([L,b,c])=>{const[x,z]=L.at,ct=c??under(x,z)-0.3,f={E:[1,0],W:[-1,0],S:[0,1],N:[0,-1]}[L.face||"S"],w=L.fix==="wall"?0.25:0;return[x+f[0]*w,L.y!=null?b+L.y:ct-0.35,z+f[1]*w,L.i??1];});
+    const add=(p,c,a,dx,dy,dz)=>{D[p+c]+=a/(4*Math.PI);a/=2*Math.PI;D[p+c+1]+=a*dx;D[p+c+2]+=a*dy;D[p+c+3]+=a*dz;};
+    const K=56,dirs=[],ga=Math.PI*(3-Math.sqrt(5));for(let s=0;s<8;s++)for(let q=0;q<K;q++){const y=1-2*(q+(s+0.5)/8)/K,r=Math.sqrt(1-y*y),f=q*ga+s*0.785;dirs.push([Math.cos(f)*r||1e-6,y||1e-6,Math.sin(f)*r||1e-6]);}
+    const hit=new Int32Array(n*K).fill(-1),nrm=new Uint8Array(n*K);
+    const near=(x,y,z)=>{const i=Math.round((x-o[0])/GS),j=Math.round((y-o[1])/GS),k=Math.round((z-o[2])/GS);if(i<0||j<0||k<0||i>=gx||j>=gy||k>=gz)return-1;let s=slot[(k*gy+j)*gx+i];if(s>=0)return s;
+      for(const[a,b,c]of[[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0],[0,-1,0]]){const u=i+a,v=j+b,w=k+c;if(u<0||v<0||w<0||u>=gx||v>=gy||w>=gz)continue;s=slot[(w*gy+v)*gx+u];if(s>=0)return s;}return-1;};
+    for(let q=0;q<n;q++){const x=pts[q*4],y=pts[q*4+1],z=pts[q*4+2],p=q*8;
+      for(const w of wins){const dx=w[0]-x,dy=w[1]-y,dz=w[2]-z,d2=dx*dx+dy*dy+dz*dz,l=Math.sqrt(d2)||1e-3,c=(dx*w[3]+dy*w[4]+dz*w[5])/l;if(c<=0.02)continue;const sa=w[6]*c/(d2+w[6]/Math.PI);if(sa<2e-5||march(x,y,z,dx/l||1e-6,dy/l||1e-6,dz/l||1e-6,l))continue;
+        const e=dy/l;add(p,0,sa*(e>0?0.85+0.3*e:0.3+0.55*Math.max(0,1+e*6)),dx/l,dy/l,dz/l);}   /* felfelé az ég, lefelé a kert visszavert fénye */
+      for(const L of LP){const dx=L[0]-x,dy=L[1]-y,dz=L[2]-z,d2=dx*dx+dy*dy+dz*dz,l=Math.sqrt(d2)||1e-3;if(l>9||march(x,y,z,dx/l||1e-6,dy/l||1e-6,dz/l||1e-6,l-0.05))continue;add(p,4,L[3]/Math.max(d2,0.2),dx/l,dy/l,dz/l);}
+      const s=((x*7.3+y*3.1+z*5.7)*4&7)*K;
+      for(let r=0;r<K;r++){const v=dirs[s+r];if(!march(x,y,z,v[0],v[1],v[2],40))continue;const a=near(hx-v[0]*0.14,hy-v[1]*0.14,hz-v[2]*0.14);if(a<0)continue;hit[q*K+r]=a;nrm[q*K+r]=hax*2+(v[hax]>0?1:0);}
+      if((q&255)===255)yield;}
+    /* visszaverődések: minden kör az előző kör fényét szórja tovább (padló sötétebb, falak és mennyezet világosak) */
+    let cur=D.slice();for(let it=0;it<5;it++){const nx2=D.slice();
+      for(let q=0;q<n;q++){const p=q*8,s=((pts[q*4]*7.3+pts[q*4+1]*3.1+pts[q*4+2]*5.7)*4&7)*K;for(let r=0;r<K;r++){const a=hit[q*K+r];if(a<0)continue;const m=nrm[q*K+r],ax=m>>1,sg=m&1?-1:1,al=(ax===1&&sg>0?0.34:0.78)*4*Math.PI/K,v=dirs[s+r];
+          for(let c=0;c<8;c+=4){const e0=cur[a*8+c],e=Math.max(e0*0.2,e0+sg*cur[a*8+c+1+ax]);add(p,c,e*al,v[0],v[1],v[2]);}}}
+      cur=nx2;yield;}
+    /* simítás a szomszédos levegős pontokkal (falon át nem): eltünteti a véges számú sugár okozta foltokat */
+    const nb=new Int32Array(n*6).fill(-1);for(let q=0;q<n;q++){const g=pts[q*4+3],i=g%gx,j=Math.floor(g/gx)%gy,k=Math.floor(g/gx/gy);[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]].forEach(([a,b,c],e)=>{const u=i+a,v=j+b,w=k+c;if(u<0||v<0||w<0||u>=gx||v>=gy||w>=gz)return;const s=slot[(w*gy+v)*gx+u];
+        if(s<0)return;const f=[0.35,0.65].some(t=>{const x=Math.floor((pts[q*4]+a*GS*t-ox)/VS),y=Math.floor((pts[q*4+1]+b*GS*t-oy)/VS),z=Math.floor((pts[q*4+2]+c*GS*t-oz)/VS);return vox[id(x,y,z)];});if(!f)nb[q*6+e]=s;});}
+    for(let it=0;it<4;it++){const o2=new Float32Array(cur.length);for(let q=0;q<n;q++){let w=2;for(let c=0;c<8;c++)o2[q*8+c]=cur[q*8+c]*2;for(let e=0;e<6;e++){const s=nb[q*6+e];if(s<0)continue;w++;for(let c=0;c<8;c++)o2[q*8+c]+=cur[s*8+c];}for(let c=0;c<8;c++)o2[q*8+c]/=w;}cur=o2;yield;}
+    /* rácsba rendezés; a falakban lévő pontok a legközelebbi levegős szomszédjaik átlagát kapják, hogy a falak mellett ne legyen sötét szegély */
+    const sky=new Float32Array(N*4),lamp=new Float32Array(N*4),ok=new Uint8Array(N);
+    for(let q=0;q<n;q++){const g=pts[q*4+3];ok[g]=1;for(let c=0;c<4;c++){sky[g*4+c]=cur[q*8+c];lamp[g*4+c]=cur[q*8+4+c];}}
+    for(let it=0;it<3;it++){const nw=[];for(let k=0;k<gz;k++)for(let j=0;j<gy;j++)for(let i=0;i<gx;i++){const g=(k*gy+j)*gx+i;if(ok[g])continue;let c=0;const S=new Float64Array(8);
+        for(const[a,b,d]of[[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0],[0,-1,0]]){const u=i+a,v=j+b,w=k+d;if(u<0||v<0||w<0||u>=gx||v>=gy||w>=gz)continue;const f=(w*gy+v)*gx+u;if(!ok[f])continue;c++;for(let e=0;e<4;e++){S[e]+=sky[f*4+e];S[4+e]+=lamp[f*4+e];}}
+        if(c)nw.push([g,c,S]);}
+      nw.forEach(([g,c,S])=>{ok[g]=1;for(let e=0;e<4;e++){sky[g*4+e]=S[e]/c;lamp[g*4+e]=S[4+e]/c;}});}
+    /* átlagos szint fejmagasságban: ehhez igazodik séta közben a „szem” érzékenysége */
+    let a=0,b=0,c=0;for(let q=0;q<n;q++){const y=pts[q*4+1]-FL;if(y>0.9&&y<1.7){a+=cur[q*8];b+=cur[q*8+4];c++;}}
+    return{o,step:GS,nx:gx,ny:gy,nz:gz,sky,lamp,avgSky:a/(c||1),avgLamp:b/(c||1),points:n,rays:wins.length};}};
+
+/* ---------- anyagok kiegészítő árnyalása: belső fény (light.js eredménye), üveg, égbolt felhőkkel ----------
+   Csak függvények és közös egyenruhás értékek; a main.js hívja őket, miután a three.js betöltődött. */
+
+/* az árnyalóba illesztés közös módja: a korábbi kiegészítéseket (pl. a bútorok metszetét) megtartja */
+function patchMat(m,tag,fn){const prev=m.onBeforeCompile,k=m.customProgramCacheKey.bind(m);m.onBeforeCompile=(sh,r)=>{if(prev)prev.call(m,sh,r);fn(sh);};m.customProgramCacheKey=()=>k()+"|"+tag;m.needsUpdate=true;return m;}
+const shAdd=(src,at,code,before)=>{if(!src.includes(at))throw new Error("Hiányzó árnyalórész: "+at);return src.replace(at,before?code+"\n"+at:at+"\n"+code);};
+
+/* ---------- belső fény ---------- */
+/* lvK: x a hatás erőssége, y a nappali fény, z a lámpafény szorzója */
+const LV={key:"",data:null,busy:0,u:null};
+function lvInit(){const t3=()=>{const t=new THREE.Data3DTexture(new Uint16Array(4),1,1,1);t.format=THREE.RGBAFormat;t.type=THREE.HalfFloatType;t.needsUpdate=true;return t;},t2=new THREE.DataTexture(new Uint8Array(1),1,1,THREE.RedFormat);t2.needsUpdate=true;
+  LV.u={lvSky:{value:t3()},lvLamp:{value:t3()},lvMask:{value:t2},lvO:{value:V(0,0,0)},lvD:{value:V(1,1,1)},lvR:{value:new THREE.Vector4(0,0,1,1)},lvK:{value:V(0,0,0)},lvY:{value:0}};}
+const LVGLSL=`uniform highp sampler3D lvSky,lvLamp;uniform sampler2D lvMask;uniform vec3 lvO,lvD,lvK;uniform vec4 lvR;uniform float lvY;varying vec3 vLvP;`;
+function lvMat(m){if(m.userData.lv)return m;m.userData.lv=true;return patchMat(m,"lv",sh=>{Object.assign(sh.uniforms,LV.u);
+  sh.vertexShader=shAdd(shAdd(sh.vertexShader,"#include <common>","varying vec3 vLvP;"),"#include <project_vertex>","vLvP=(modelMatrix*vec4(transformed,1.0)).xyz;");
+  sh.fragmentShader=shAdd(shAdd(sh.fragmentShader,"#include <common>",LVGLSL),"#include <lights_fragment_maps>",`
+if(lvK.x>0.0){vec3 lvG=inverseTransformDirection(nonPerturbedNormal,viewMatrix),lvN=inverseTransformDirection(normal,viewMatrix),lvQ=vLvP+lvG*0.16;
+  float lvI=texture2D(lvMask,(lvQ.xz-lvR.xy)*lvR.zw).r*step(lvY,vLvP.y)*lvK.x;lvQ.y=max(lvQ.y,lvY+0.2);
+  if(lvI>0.004){vec3 c=(lvQ-lvO)*lvD;vec4 s=texture(lvSky,c),l=texture(lvLamp,c);
+    float e=max(s.x+dot(s.yzw,lvN),s.x*0.3),g=max(l.x+dot(l.yzw,lvN),l.x*0.3);
+    /* a hatványozás a szem alkalmazkodása: az ablaktalan zugok sem feketék. Az ablak közelében az ég hűvösebb, beljebb a falakról és a padlóról visszavert melegebb fény */
+    vec3 lvE=pow(e,0.6)*lvK.y*mix(vec3(1.05,1.0,0.945),vec3(0.98,1.0,1.03),smoothstep(0.04,0.3,e))+g*lvK.z*vec3(1.0,0.69,0.40);
+    irradiance=mix(irradiance,lvE*PI,lvI);iblIrradiance*=1.0-lvI;
+    float lu=dot(radiance,vec3(0.2126,0.7152,0.0722));radiance=mix(radiance,mix(vec3(lu),radiance,0.35)*min(1.0,lvE.g)*0.35+lvE*0.42,lvI);}}`);});}
+/* a rács kiszámítása kis szeletekben; amíg nincs kész, a régi, egyenletes derítőfény látszik */
+async function lvUpdate(){const k=LIGHT.key(H);if(k===LV.key)return;LV.key=k;LV.data=null;lvLevels();const tok=++LV.busy,h=H,wings=roofWings(),gen=LIGHT.bake(h,(x,z)=>roofUnder(x,z,wings));let r;
+  try{for(;;){const t=performance.now();do{r=gen.next();}while(!r.done&&performance.now()-t<9);if(r.done)break;await new Promise(q=>setTimeout(q,TOUR.on||WK.on?12:4));if(tok!==LV.busy)return;}}
+  catch(e){console.warn("Belső fény:",e);return;}
+  const d=r.value,half=a=>{const o=new Uint16Array(a.length);for(let i=0;i<a.length;i++)o[i]=THREE.DataUtils.toHalfFloat(a[i]);return o;},t3=a=>{const t=new THREE.Data3DTexture(half(a),d.nx,d.ny,d.nz);t.format=THREE.RGBAFormat;t.type=THREE.HalfFloatType;t.minFilter=t.magFilter=THREE.LinearFilter;t.unpackAlignment=1;t.needsUpdate=true;return t;};
+  LV.u.lvSky.value.dispose();LV.u.lvLamp.value.dispose();LV.u.lvMask.value.dispose();LV.u.lvSky.value=t3(d.sky);LV.u.lvLamp.value=t3(d.lamp);
+  /* a rácspontok a textúra képpontjainak közepén vannak: uv = (p − o)/(n·lépés) + 0,5/n */
+  const s=d.step;LV.u.lvO.value.set(d.o[0]-s/2,d.o[1]-s/2,d.o[2]-s/2);LV.u.lvD.value.set(1/(d.nx*s),1/(d.ny*s),1/(d.nz*s));LV.u.lvY.value=FL-0.04;
+  /* bent vagy kint: a külső falak belsejében húzott körvonal 5 cm-es képe */
+  const ring=offsetRing(()=>0.1),q=0.05,nx=Math.ceil((BB.x1-BB.x0)/q)+4,nz=Math.ceil((BB.z1-BB.z0)/q)+4,mk=new Uint8Array(nx*nz);for(let j=0;j<nz;j++)for(let i=0;i<nx;i++)if(pipt(ring,BB.x0+(i-1.5)*q,BB.z0+(j-1.5)*q))mk[j*nx+i]=255;
+  const mt=new THREE.DataTexture(mk,nx,nz,THREE.RedFormat);mt.unpackAlignment=1;mt.minFilter=mt.magFilter=THREE.LinearFilter;mt.needsUpdate=true;LV.u.lvMask.value=mt;LV.u.lvR.value.set(BB.x0-2*q,BB.z0-2*q,1/(nx*q),1/(nz*q));
+  LV.data=d;applySun(false);}
+/* a belső fény erőssége a nézethez igazodva: séta közben a szem a szobához szokik, kívülről nézve a szobák a napsütötte falaknál sötétebbek */
+function lvLevels(day=1-NIGHT){const d=LV.data;if(!d){LV.u.lvK.value.set(0,0,0);return;}const md=S.mode,walk=WK.on,k=walk?1:md==="closed"?1:0.62;
+  const sky=(walk?1.08:md==="closed"?0.32:0.8)/Math.pow(Math.max(d.avgSky,0.035),0.6),lamp=(walk?1.25:md==="closed"?3.4:1.9)/Math.max(d.avgLamp,0.05);LV.u.lvK.value.set(k,sky*(0.02+0.98*day*day),lamp*NIGHT);}
+
+/* ---------- üveg: átlátszó, a beesési szöggel erősödő tükröződéssel ----------
+   A tükrözött fény teljes erővel adódik a képhez, a háttérből pedig csak annyi marad, amennyi az üvegen átjut (előre szorzott alfa). */
+function glassMat(){const m=std({color:C("#0B1114"),roughness:0.035,metalness:0,envMapIntensity:1.15,transparent:true,opacity:0.16,depthWrite:false});m.premultipliedAlpha=true;lvMat(m);
+  return patchMat(m,"glass",sh=>{sh.fragmentShader=shAdd(shAdd(sh.fragmentShader,"#include <lights_physical_fragment>","material.specularColor=vec3(0.1);"),"#include <premultiplied_alpha_fragment>",
+    "float gF=0.1+0.9*pow(1.0-saturate(dot(normal,normalize(vViewPosition))),5.0);gl_FragColor.a=opacity+(1.0-opacity)*gF*0.85;",true).replace("#include <premultiplied_alpha_fragment>","");});}
+
+/* ---------- égbolt: gomolyfelhők, alkony és csillagos éj a three.js Sky árnyalójában ---------- */
+const SKYU={uNight:{value:0},uDusk:{value:0},uDay:{value:1},uCloud:{value:1}};
+function skyClouds(s){const m=s.material;Object.assign(m.uniforms,SKYU);
+  m.fragmentShader=m.fragmentShader.replace("void main() {",`uniform float uNight,uDusk,uDay,uCloud;
+float cH(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float cN(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(cH(i),cH(i+vec2(1,0)),f.x),mix(cH(i+vec2(0,1)),cH(i+vec2(1,1)),f.x),f.y);}
+float cF(vec2 p){float a=0.5,v=0.0;mat2 r=mat2(0.8,0.6,-0.6,0.8);for(int i=0;i<6;i++){v+=a*cN(p);p=r*p*2.03+17.1;a*=0.5;}return v;}
+float cD(vec2 p){float w=cF(p*0.55+3.7);return smoothstep(0.52,0.70,cF(p+w*0.9)+(w-0.5)*0.42);}
+void main() {`).replace("gl_FragColor = vec4( retColor, 1.0 );",`
+vec2 hd=normalize(direction.xz+1e-5),hs=normalize(vSunDirection.xz+1e-5);float yy=max(direction.y,0.0),toS=max(dot(hd,hs),0.0);
+retColor*=mix(vec3(1.0),vec3(0.66,0.88,1.14),uDay*smoothstep(0.0,0.45,yy));
+/* éjszakai ég, a horizonton világosabb; napnyugta körül meleg sáv a nap felé */
+vec3 nt=mix(vec3(0.060,0.088,0.150),vec3(0.012,0.020,0.050),smoothstep(0.0,0.6,yy));
+nt=mix(nt,mix(vec3(0.26,0.33,0.50),vec3(0.07,0.12,0.27),smoothstep(0.0,0.7,yy)),uDusk);
+nt+=uDusk*(vec3(1.15,0.46,0.16)*pow(toS,3.0)*exp(-yy*7.0)+vec3(0.55,0.24,0.24)*(0.35+0.65*toS)*exp(-yy*4.0)*0.55);
+vec2 st=vec2(atan(direction.z,direction.x)*210.0,direction.y*260.0);float sh=cH(floor(st));nt+=vec3(0.9,0.95,1.0)*step(0.9965,sh)*smoothstep(0.42,0.0,length(fract(st)-0.5))*fract(sh*913.0)*(1.0-uDusk)*smoothstep(0.05,0.3,yy)*0.8;
+retColor=mix(retColor,nt,uNight);
+if(direction.y>0.012){vec2 q=direction.xz/(direction.y+0.16)*1.25+vec2(5.2,1.9);float d=cD(q);
+  if(d>0.003){float sh2=cD(q+hs*0.13+vec2(0.02)),lit=clamp(1.12-0.62*sh2*d,0.0,1.0);
+    vec3 cw=mix(vec3(0.86,0.93,1.04),vec3(2.15,2.12,2.05),lit*lit),cd=mix(vec3(0.10,0.11,0.17),vec3(0.95,0.48,0.30),(0.25+0.75*toS)*lit),cn=vec3(0.030,0.038,0.060);
+    vec3 cc=mix(mix(cn,cd,uDusk),cw+vec3(0.5,0.42,0.3)*pow(max(cosTheta,0.0),10.0)*(1.0-d),1.0-uNight);
+    retColor=mix(retColor,cc,d*0.92*uCloud*smoothstep(0.012,0.16,direction.y));}}
+gl_FragColor = vec4( retColor, 1.0 );`);m.needsUpdate=true;}
+/* környező fák sötét sávja és a pázsit a tükröződésekhez és a visszavert fényhez (csak a környezeti térképben) */
+function envGround(es){const g=new THREE.Mesh(new THREE.CircleGeometry(95,48),new THREE.MeshBasicMaterial({fog:false}));g.rotation.x=-Math.PI/2;g.position.y=-1.6;
+  const c=document.createElement("canvas");c.width=1024;c.height=64;const x=c.getContext("2d");for(let i=0;i<150;i++){const cx=rnd()*1024,r=8+rnd()*22,v=0.7+rnd()*0.5;x.fillStyle=`rgb(${92*v|0},${108*v|0},${80*v|0})`;[-1024,0,1024].forEach(o=>{x.beginPath();x.ellipse(cx+o,64,r,18+rnd()*34,0,0,7);x.fill();});}
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;const w=new THREE.Mesh(new THREE.CylinderGeometry(90,90,15,48,1,true),new THREE.MeshBasicMaterial({map:t,side:THREE.BackSide,alphaTest:0.5,fog:false}));w.position.y=5.6;es.add(g,w);return{ground:g.material,trees:w.material};}
+
+/* ---------- kert és környezet: pázsit fűszálakkal, fák ágakkal és lombbal, távoli fasor, drótfonat, talaj ----------
+   Csak függvények; a main.js hívja őket. A véletlen az ismételhető rnd(), így a kert minden megnyitáskor ugyanaz. */
+
+/* talaj: a fénykép ismétlődését két eltérő méretű és elforgatott minta keverése tünteti el, távolabb nagy foltok (rétek, táblák) váltakoznak */
+const GROUNDN=`float gH(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float gN(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(gH(i),gH(i+vec2(1,0)),f.x),mix(gH(i+vec2(0,1)),gH(i+vec2(1,1)),f.x),f.y);}`;
+function groundMat(m){return patchMat(m,"ground",sh=>{sh.vertexShader=shAdd(shAdd(sh.vertexShader,"#include <common>","varying vec2 vGr;"),"#include <project_vertex>","vGr=(modelMatrix*vec4(transformed,1.0)).xz;");
+  sh.fragmentShader=shAdd(sh.fragmentShader,"#include <common>","varying vec2 vGr;\n"+GROUNDN).replace("#include <map_fragment>",`
+vec2 gA=vMapUv,gB=mat2(0.829,0.559,-0.559,0.829)*vMapUv*0.61+0.37;float gW=smoothstep(0.35,0.65,gN(vGr*0.45)*0.65+gN(vGr*1.7)*0.35);
+vec3 gT=mix(texture2D(map,gA).rgb,texture2D(map,gB).rgb,gW);float gD=smoothstep(12.0,60.0,length(vViewPosition));gT=mix(gT,vec3(0.128,0.200,0.052),0.25+0.45*gD);
+float g1=gN(vGr*0.09),g2=gN(vGr*0.8),g3=gN(vGr*vec2(0.012,0.022)+4.0);gT*=0.80+0.26*g1+0.18*g2;
+gT=mix(gT,gT*vec3(1.22,1.05,0.82),smoothstep(0.45,0.8,gN(vGr*0.16+9.0))*0.6);
+float gF=smoothstep(45.0,90.0,length(vGr-vec2(5.0,5.0)));gT=mix(gT,gT*mix(vec3(0.82,0.92,0.85),vec3(1.75,1.35,0.9),smoothstep(0.35,0.7,g3)),gF);
+diffuseColor.rgb*=gT;`);});}
+
+/* fűcsomó: néhány hajló háromszögszál, a tövénél sötét, a hegyénél világos; a normál felfelé néz, így a pázsit fénye egyenletes */
+function bladeGeo(n,w,h){const p=[],c=[],nr=[];for(let i=0;i<n;i++){const a=rnd()*Math.PI*2,r=Math.sqrt(rnd())*0.075,x=Math.cos(a)*r,z=Math.sin(a)*r,f=rnd()*Math.PI,hh=h*(0.6+rnd()*0.6),l=hh*(0.15+rnd()*0.55),b=rnd()*Math.PI*2,dx=Math.cos(f)*w/2,dz=Math.sin(f)*w/2,v=0.88+rnd()*0.24;
+    p.push(x-dx,0,z-dz,x+dx,0,z+dz,x+Math.cos(b)*l,hh,z+Math.sin(b)*l);c.push(0.42*v,0.46*v,0.40*v,0.42*v,0.46*v,0.40*v,1.18*v,1.12*v,1.0*v);for(let k=0;k<3;k++)nr.push(Math.cos(b)*0.18,1,Math.sin(b)*0.18);}
+  const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(p,3));g.setAttribute("normal",new THREE.Float32BufferAttribute(nr,3));g.setAttribute("color",new THREE.Float32BufferAttribute(c,3));return g;}
+/* kétoldalas lapok, amelyeknél a hátoldal ugyanazt a normált használja (a fényük nem ugrál attól, merről látszanak) */
+const flatNormal=sh=>{sh.fragmentShader=sh.fragmentShader.replace("#include <normal_fragment_begin>","float faceDirection=1.0;vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;");};
+let BLADEM=null;const LAWN=[];
+/* pázsit: csempénként egy példányosított háló; a csempe a távolsággal fokozatosan ritkul, messze csak a talaj látszik */
+function buildLawn(parent,st){LAWN.length=0;if(!BLADEM)BLADEM=patchMat(new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:0.85,envMapIntensity:0.5}),"blade",flatNormal);
+  const P=st.plot||[BB.x0-9,BB.z0-9,BB.x1+9,BB.z1+9],R=[P[0]-7,P[1]-7,P[2]+7,P[3]+7],TS=8,ring=offsetRing(()=>-0.12),sp=st.street,sf=st.streetFence,bd=st.beds&&S.opt.beds&&st.beds.rect,
+    no=[...(st.paving||[]),...SUP.map(s=>s.r),...(st.buildings||[]).map(b=>b.rect),...(H.recesses||[]).map(r=>[r.rect[0]-1,r.rect[1]-1,r.rect[2]+1,r.rect[3]+1]),...(bd?[bd]:[]),...(sf&&st.plot?[[P[0]-0.2,sf.z-0.2,P[2]+0.2,sf.z+0.25]]:[])],
+    road=z=>sp&&z>Math.min(sp.walk[0],sp.road[0],sp.gutter[0])-0.02&&z<Math.max(sp.walk[1],sp.road[1],sp.gutter[1])+0.05,inP=(x,z)=>x>P[0]&&x<P[2]&&z>P[1]&&z<P[3];
+  const dens=PHONE?26:105,geo=bladeGeo(PHONE?7:9,0.0085,0.075),o=new THREE.Object3D(),col=new THREE.Color();
+  for(let tx=R[0];tx<R[2];tx+=TS)for(let tz=R[1];tz<R[3];tz+=TS){const M=[],K=[];const n=TS*TS*dens;
+      for(let i=0;i<n;i++){const x=tx+rnd()*TS,z=tz+rnd()*TS,a=rnd(),b=rnd(),c=rnd();if(x>R[2]||z>R[3])continue;const ip=inP(x,z);if(!ip&&a>0.4||road(z)||no.some(r=>x>r[0]&&x<r[2]&&z>r[1]&&z<r[3])||pipt(ring,x,z))continue;
+        const s=(ip?0.75:1.05)*(0.75+b*0.55);o.position.set(x,0,z);o.rotation.set(0,c*Math.PI*2,0);o.scale.set(s*1.15,s,s*1.15);o.updateMatrix();M.push(...o.matrix.elements);
+        const v=0.86+a*0.7*0.4+0.12*Math.sin(x*0.7+Math.sin(z*0.5)*2);col.setRGB(0.150*v+b*0.022,0.236*v+b*0.010,0.056*v);K.push(col.r,col.g,col.b);}
+      const cnt=M.length/16;if(!cnt)continue;const im=new THREE.InstancedMesh(geo,BLADEM,cnt);im.instanceMatrix.array.set(M);im.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(K),3);im.receiveShadow=true;im.userData={noExport:true,full:cnt,c:[tx+TS/2,tz+TS/2]};
+      im.boundingSphere=new THREE.Sphere(V(tx+TS/2,0,tz+TS/2),TS*0.75);parent.add(im);AOHIDE.add(im);LAWN.push(im);}}
+function lawnLOD(){const p=camera.position,k=Math.tan(camera.fov*Math.PI/360)/0.344;LAWN.forEach(im=>{const d=Math.max(0,Math.hypot(im.userData.c[0]-p.x,p.y,im.userData.c[1]-p.z)-4)*k,f=Math.min(1,Math.max(0,(44-d)/30));im.count=Math.floor(im.userData.full*f);im.visible=im.count>0;});}
+
+/* lomb: sok apró levél egy-egy kártyán; a normál a korona közepétől kifelé mutat, így a fa gömbölyűnek, a lomb puhának látszik */
+function leafTexture(){const c=document.createElement("canvas");c.width=c.height=512;const g=c.getContext("2d");
+  const leaf=(x,y,a,l,v)=>{g.save();g.translate(x,y);g.rotate(a);const gr=g.createLinearGradient(0,-l*0.3,0,l*0.3);gr.addColorStop(0,`rgb(${98*v|0},${136*v|0},${62*v|0})`);gr.addColorStop(1,`rgb(${76*v|0},${112*v|0},${46*v|0})`);g.fillStyle=gr;g.beginPath();g.moveTo(-l/2,0);g.quadraticCurveTo(-l*0.05,-l*0.42,l/2,0);g.quadraticCurveTo(-l*0.05,l*0.42,-l/2,0);g.fill();g.strokeStyle="rgba(170,190,110,0.35)";g.lineWidth=1.2;g.beginPath();g.moveTo(-l/2,0);g.lineTo(l*0.45,0);g.stroke();g.restore();};
+  for(let t=0;t<9;t++){const a=t/9*Math.PI*2+rnd()*0.5,L=150+rnd()*75;g.strokeStyle="rgb(86,72,48)";g.lineWidth=3;g.beginPath();g.moveTo(256,256);const ex=256+Math.cos(a)*L,ey=256+Math.sin(a)*L;g.lineTo(ex,ey);g.stroke();
+    for(let i=0;i<13;i++){const f=0.12+i/12*0.9,s=i%2?1:-1,l=40+rnd()*22,b=a+s*(0.75+rnd()*0.4);leaf(256+Math.cos(a)*L*f+Math.cos(b)*l*0.5,256+Math.sin(a)*L*f+Math.sin(b)*l*0.5,b,l,0.74+rnd()*0.5);}}
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;}
+function leafMat(map){return patchMat(new THREE.MeshStandardMaterial({map,alphaTest:0.4,side:THREE.DoubleSide,roughness:0.7,envMapIntensity:0.75}),"leaf",sh=>{flatNormal(sh);
+  sh.vertexShader=shAdd(sh.vertexShader,"#include <common>","attribute vec3 aN;").replace("#include <defaultnormal_vertex>","vec3 transformedNormal=normalMatrix*aN;");
+  /* áttetsző levelek: a nap felé nézve átsüt rajtuk a fény */
+  sh.fragmentShader=shAdd(sh.fragmentShader,"#include <lights_fragment_end>",`#if NUM_DIR_LIGHTS>0
+reflectedLight.directDiffuse+=diffuseColor.rgb*vec3(1.1,1.0,0.45)*directionalLights[0].color*(0.035+0.10*pow(max(dot(normalize(vViewPosition),-directionalLights[0].direction),0.0),3.0));
+#endif`);});}
+/* egy lombcsomó: n kártya egy ellipszoid héja körül; cen a teljes korona közepe a normálokhoz */
+function leafCloud(L,cx,cy,cz,rx,ry,rz,n,size,col,cen){for(let i=0;i<n;i++){const u=rnd()*2-1,a=rnd()*Math.PI*2,f=Math.sqrt(1-u*u),k=0.35+0.65*Math.cbrt(rnd()),x=Math.cos(a)*f*k,y=u*k,z=Math.sin(a)*f*k;
+    const p=[cx+x*rx,cy+y*ry,cz+z*rz],q=V(x*0.75+(p[0]-cen[0])/cen[3]*0.8,y*0.75+(p[1]-cen[1])/cen[3]*0.8+0.18,z*0.75+(p[2]-cen[2])/cen[3]*0.8).normalize();
+    const c=col.clone().offsetHSL((rnd()-0.5)*0.035,(rnd()-0.5)*0.08,0).multiplyScalar((0.50+0.55*k*k+0.22*Math.max(-0.6,(p[1]-cen[1])/cen[3]))*(0.85+rnd()*0.3));L.push({p,q,c,s:size*(0.75+rnd()*0.5)});}}
+function leafMesh(L,mat,cast,parent){const g=new THREE.PlaneGeometry(1,1),im=new THREE.InstancedMesh(g,mat,L.length),o=new THREE.Object3D(),N=new Float32Array(L.length*3);L.forEach((l,i)=>{o.position.set(...l.p);o.rotation.set(rnd()*Math.PI,rnd()*Math.PI,rnd()*Math.PI);o.scale.setScalar(l.s);o.updateMatrix();im.setMatrixAt(i,o.matrix);im.setColorAt(i,l.c);l.q.toArray(N,i*3);});
+  g.setAttribute("aN",new THREE.InstancedBufferAttribute(N,3));im.castShadow=cast;im.receiveShadow=true;im.customDepthMaterial=LEAFDEPTH;parent.add(im);AOHIDE.add(im);return im;}
+function limb(a,b,r0,r1,parent){const d=a.distanceTo(b),g=new THREE.CylinderGeometry(r1,r0,d,9,1,true);g.translate(0,d/2,0);const m=new THREE.Mesh(g,MS.bark);m.position.copy(a);m.quaternion.setFromUnitVectors(V(0,1,0),b.clone().sub(a).normalize());m.castShadow=m.receiveShadow=true;parent.add(m);}
+/* fa: enyhén hajló törzs, spirálban induló ágak, mindegyik végén és oldalágán lombcsomó */
+function growTree(x,z,h,r,colr,parent){const L=[],col=CL(colr).multiplyScalar(1.55),H0=h,lean=V((rnd()-0.5)*0.35,0,(rnd()-0.5)*0.35),P=t=>V(x+lean.x*t*t+Math.sin(t*5)*0.05,H0*0.8*t,z+lean.z*t*t+Math.cos(t*4)*0.05),R=t=>0.155*(h/6)*(1-0.82*t)+0.012,n=6;
+  limb(V(x,-0.05,z),V(x,0.12,z),R(0)*1.45,R(0)*1.05,parent);for(let i=0;i<n;i++)limb(P(i/n),P((i+1)/n),R(i/n),R((i+1)/n),parent);
+  const cy=H0*0.66,cen=[x+lean.x*0.5,cy,z+lean.z*0.5,r*1.15],B=9;leafCloud(L,x+lean.x,H0*0.84,z+lean.z,r*0.5,H0*0.13,r*0.5,150,0.44,col,cen);
+  for(let b=0;b<B;b++){const t=0.40+0.52*(b/(B-1)),a=b*2.4+rnd()*0.7,s=P(t),reach=r*(0.98-0.52*Math.abs(t-0.55)/0.45)*(0.85+rnd()*0.25),up=reach*(0.32+rnd()*0.35),e=V(s.x+Math.cos(a)*reach,s.y+up,s.z+Math.sin(a)*reach),m=s.clone().lerp(e,0.5);m.y-=reach*0.05;
+    limb(s,m,R(t)*0.55,R(t)*0.34,parent);limb(m,e,R(t)*0.34,0.012,parent);const cr=r*0.44;leafCloud(L,e.x,e.y,e.z,cr,cr*0.72,cr,105,0.42,col,cen);
+    const a2=a+(b%2?0.9:-0.9),e2=V(m.x+Math.cos(a2)*reach*0.5,m.y+reach*0.35,m.z+Math.sin(a2)*reach*0.5);limb(m,e2,R(t)*0.26,0.01,parent);leafCloud(L,e2.x,e2.y,e2.z,cr*0.85,cr*0.62,cr*0.85,70,0.40,col,cen);}
+  leafMesh(L,LEAF,true,parent);}
+
+/* távoli fasor: festett fák egy képen, mindig a kamera felé forduló lapokon (olcsó, és a látóhatárt természetesen lezárja) */
+let TREELINE=null;
+function treelineMat(){if(TREELINE)return TREELINE;const W=384,Hh=512,c=document.createElement("canvas");c.width=W*4;c.height=Hh;const g=c.getContext("2d");
+  const paint=(ox,lobes,tr,hue,tt=0.45)=>{const cx=ox+W/2;g.strokeStyle="rgb(62,54,44)";g.lineWidth=tr;g.beginPath();g.moveTo(cx,Hh);g.lineTo(cx+4,Hh*tt);g.stroke();
+    lobes.forEach(([lx,ly,lr])=>{for(let i=0;i<lr*lr*0.24;i++){const a=rnd()*7,k=Math.sqrt(rnd()),dx=Math.cos(a)*k,dy=Math.sin(a)*k,lit=1.02-0.40*dy+0.14*dx+(rnd()-0.5)*0.42-0.55*(ly/Hh-0.4),s=2.5+rnd()*4.5;g.fillStyle=`rgb(${hue[0]*lit|0},${hue[1]*lit|0},${hue[2]*lit|0})`;g.beginPath();g.ellipse(cx+lx+dx*lr,ly+dy*lr*0.86,s,s*0.6,rnd()*3,0,7);g.fill();}});};
+  const L=(n,y0,y1,sx,r0,r1)=>Array.from({length:n},(_,i)=>{const t=i/(n-1),y=y1+(y0-y1)*t;return[(rnd()-0.5)*2*sx*Math.sin(Math.PI*(0.18+0.72*t)),y,r0+(r1-r0)*rnd()];}).sort((a,b)=>b[1]-a[1]);
+  paint(0,L(26,400,95,122,38,60),17,[122,150,74]);paint(W,L(40,455,52,30,28,46),12,[116,146,72]);paint(W*2,L(24,390,110,130,34,58),15,[142,156,78]);paint(W*3,L(24,465,350,130,34,52),9,[112,140,70],0.85);
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;
+  TREELINE=patchMat(new THREE.MeshBasicMaterial({map:t,alphaTest:0.35}),"treeline",sh=>{sh.vertexShader=sh.vertexShader.replace("#include <project_vertex>",`vec3 tC=instanceMatrix[3].xyz,tS=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),0.0);vec2 tV=normalize(cameraPosition.xz-tC.xz);
+vec4 mvPosition=viewMatrix*vec4(tC+vec3(tV.y,0.0,-tV.x)*position.x*tS.x+vec3(0.0,position.y*tS.y,0.0),1.0);gl_Position=projectionMatrix*mvPosition;`);});return TREELINE;}
+function buildTreeline(parent,st){const mat=treelineMat(),sp=st.street,L=[[],[],[],[]],z0=sp?Math.min(sp.walk[0],sp.road[0])-5:1e9,z1=sp?Math.max(sp.walk[1],sp.road[1])+5:1e9,add=(k,x,z,w,h)=>{if(z>z0&&z<z1)return;L[k].push([x,z,w*(rnd()<0.5?-1:1),h,0.8+rnd()*0.35]);};
+  for(let i=0;i<300;i++){const a=i/300*Math.PI*2+rnd()*0.02,d=150+rnd()*45,s=6+rnd()*6;add(3,XM+Math.cos(a)*d,ZM+Math.sin(a)*d,s*1.7,s*0.95);}   /* bokros sáv a látóhatáron */
+  for(let c=0;c<34;c++){const a=rnd()*Math.PI*2,d=95+rnd()*85,n=2+rnd()*7|0,k=rnd()<0.28?1:rnd()<0.5?0:2;   /* facsoportok; a nyárfák sorban állnak */
+    for(let i=0;i<n;i++){const b=a+(k===1?(i-n/2)*5/d:(rnd()-0.5)*26/d),e=d+(k===1?0:(rnd()-0.5)*16),s=k===1?13+rnd()*4:8+rnd()*5;add(k,XM+Math.cos(b)*e,ZM+Math.sin(b)*e,k===1?s*0.52:s*0.85,s);}}
+  L.forEach((l,k)=>{if(!l.length)return;const g=new THREE.PlaneGeometry(1,1);g.translate(0,0.5,0);const uv=g.attributes.uv;for(let i=0;i<uv.count;i++)uv.setX(i,(k+0.01+uv.getX(i)*0.98)/4);const im=new THREE.InstancedMesh(g,mat,l.length),m=new THREE.Matrix4(),c=new THREE.Color();
+    l.forEach(([x,z,w,h,v],i)=>{m.makeScale(Math.abs(w),h,1);m.setPosition(x,-0.15,z);im.setMatrixAt(i,m);im.setColorAt(i,c.setRGB(v,v,v*0.96));});im.frustumCulled=false;parent.add(im);AOHIDE.add(im);});}
+
+/* táblás drótkerítés: 5 × 20 cm-es háló; távolról a mipmap finom fátyollá mossa */
+function meshFenceMat(col){const c=document.createElement("canvas");c.width=c.height=512;const g=c.getContext("2d");g.clearRect(0,0,512,512);g.fillStyle=col;for(let i=0;i<20;i++)g.fillRect(i*25.6+10,0,4,512);for(let i=0;i<5;i++){g.fillRect(0,i*102.4+40,512,5);g.fillRect(0,i*102.4+48,512,3);}
+  const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=MAXANI;return std({map:t,transparent:true,roughness:0.6,side:THREE.DoubleSide,depthWrite:false});}
+function meshPanel(x1,z1,x2,z2,y0,y1,parent){const l=Math.hypot(x2-x1,z2-z1),g=new THREE.PlaneGeometry(l,y1-y0),uv=g.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*l,uv.getY(i)*(y1-y0));const m=new THREE.Mesh(g,MS.fenceMesh);m.position.set((x1+x2)/2,(y0+y1)/2,(z1+z2)/2);m.rotation.y=Math.atan2(-(z2-z1),x2-x1);parent.add(m);}
 
 /* beépített bútormodellek: FurniMesh (furnimesh.com, szabadon felhasználható, forrásmegjelölés nélkül) és Poly Haven (polyhaven.com, CC0);
    tömörítve (WebP textúrák, meshopt geometria; a nehéz generált modellek csúcsszínre sütve) */
@@ -962,7 +1436,7 @@ function toHouse(){if(!P.closed||P.ring.length<3)throw new Error("Előbb zárd k
   h.interior=Object.assign({},h.interior,{walls:iw,rooms});if(lint.length||!base){h.interior.lintels=(base&&h.interior.lintels||[]).concat(lint);h.interior.doors=(base&&h.interior.doors||[]).concat(leaves);}
   const bx=Math.max(...walls.map(w=>w.a[0]))-Math.min(...walls.map(w=>w.a[0])),bz=Math.max(...walls.map(w=>w.a[1]))-Math.min(...walls.map(w=>w.a[1]));
   if(base){h.meta=Object.assign({},h.meta,{title:s.name,rotation:s.rotN});if(!geoSame){delete h.meta.facts;delete h.meta.openingNotes;delete h.views;}}
-  else{h.meta={title:s.name,subtitle:P.quick?`Méretek alapján: ${f2(bx)} × ${f2(bz)} m. Az ablakokat és ajtókat a program helyezte el.`:`Alaprajzból importálva: ${f2(bx)} × ${f2(bz)} m. A tető, a telek és a homlokzati anyagok a beállítások szerint.`,lat:46,rotation:s.rotN,
+  else{h.meta={title:s.name,subtitle:P.quick?`Méretek alapján: ${f2(bx)} × ${f2(bz)} m. Az ablakokat és ajtókat a program helyezte el.`:`Alaprajzból importálva: ${f2(bx)} × ${f2(bz)} m. A tető, a telek és a homlokzati anyagok a beállítások szerint.`,lat:46,lon:20,rotation:s.rotN,
     notes:["A falak, nyílászárók és helyiségek az alaprajz-szerkesztőben rajzolt adatok szerint. A tetőt a program a körvonalból számolja; a telek és a kert jelzésértékű."]};
     h.site=s.site?null:genSite(bx,bz);h.terrace=null;h.recesses=[];h.fixtures=[];}
   return h;}
@@ -1211,7 +1685,8 @@ let dirty=true,shadowsDirty=true;const invalidate=()=>{dirty=true;shadowsDirty=t
 const sky=new Sky();sky.scale.setScalar(600);scene.add(sky);scene.fog=new THREE.Fog(0xcdd9e3,55,320);
 const envScene=new THREE.Scene();const envSky=new Sky();envSky.scale.setScalar(100);envScene.add(envSky);
 const pmrem=new THREE.PMREMGenerator(renderer);let envRT=null;
-[sky,envSky].forEach(s=>{const u=s.material.uniforms;u.turbidity.value=5;u.rayleigh.value=1.4;u.mieCoefficient.value=0.004;u.mieDirectionalG.value=0.82;});
+[sky,envSky].forEach(s=>{const u=s.material.uniforms;u.turbidity.value=3.2;u.rayleigh.value=1.25;u.mieCoefficient.value=0.004;u.mieDirectionalG.value=0.82;skyClouds(s);});
+const ENVG=envGround(envScene);lvInit();
 const hemi=new THREE.HemisphereLight(0xffffff,0xffffff,0.25*LI);hemi.groundColor.setHex(0x5b6648,THREE.LinearSRGBColorSpace);scene.add(hemi);
 const sun=new THREE.DirectionalLight(0xffffff,2.4*LI);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);if(!PHONE&&renderer.capabilities.maxTextureSize>=8192)sun.shadow.mapSize.set(4096,4096);
 Object.assign(sun.shadow.camera,{left:-19,right:19,top:19,bottom:-19,near:1,far:120});sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.025;
@@ -1237,7 +1712,7 @@ const TL=new THREE.TextureLoader(),PH={};
 /* a nagy padlótextúrát a böngésző a háttérszálon bontja ki (ImageBitmap), így a betöltése nem akasztja meg a kezelést */
 const IBL=new THREE.ImageBitmapLoader();IBL.setOptions({imageOrientation:"flipY"});
 function floorMat(){const t=(k,srgb)=>{const x=new THREE.Texture();x.flipY=false;IBL.load(IMG[k],bmp=>{x.image=bmp;x.needsUpdate=true;invalidate();});x.wrapS=x.wrapT=THREE.RepeatWrapping;x.repeat.set(1/1.7,1/1.7);x.anisotropy=MAXANI;if(srgb)x.colorSpace=THREE.SRGBColorSpace;return x;};
-  return std({map:t("FLOOR",true),color:new THREE.Color(1.45,1.36,1.24),normalMap:t("FLOOR_N"),normalScale:new THREE.Vector2(0.8,0.8),roughnessMap:t("FLOOR_R"),roughness:1.35,envMapIntensity:0.45});}   /* világosabb, melegebb tölgy; kevésbé tükrözi a szürke égboltot */
+  return std({map:t("FLOOR",true),color:new THREE.Color(1.02,0.94,0.85),normalMap:t("FLOOR_N"),normalScale:new THREE.Vector2(0.8,0.8),roughnessMap:t("FLOOR_R"),roughness:1.35,envMapIntensity:0.45});}   /* világosabb, melegebb tölgy; kevésbé tükrözi a szürke égboltot */
 function photo(key,mx,my){const k=key+mx+"_"+my;if(!PH[k]){const t=TL.load(IMG[key],invalidate);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=MAXANI;t.repeat.set(1/mx,1/(my||mx));PH[k]=t;}return PH[k];}
 /* a színkezelés miatt a hex színek lineáris térbe kerülnek; CL a nyers értéket tartja meg (példányszíneknél és fényeknél így volt eredetileg) */
 const C=h=>new THREE.Color(h),CL=h=>new THREE.Color().setStyle(h,THREE.LinearSRGBColorSpace);
@@ -1309,44 +1784,8 @@ let HVER=0;
 function setHouse(h){H=h;HVER++;const xs=h.walls.map(w=>w.a[0]),zs=h.walls.map(w=>w.a[1]);BB={x0:Math.min(...xs),x1:Math.max(...xs),z0:Math.min(...zs),z1:Math.max(...zs)};
   FL=h.levels.floor;EH=FL+h.levels.wallTop;AF=FL+h.levels.upper;XM=(BB.x0+BB.x1)/2;ZM=(BB.z0+BB.z1)/2;
   sun.target.position.set(XM,0,ZM);const ext=Math.max(19,Math.max(BB.x1-BB.x0,BB.z1-BB.z0)/2+10);Object.assign(sun.shadow.camera,{left:-ext,right:ext,top:ext,bottom:-ext});sun.shadow.camera.updateProjectionMatrix();}
-const wdir=w=>{const dx=w.b[0]-w.a[0],dz=w.b[1]-w.a[1],l=Math.hypot(dx,dz)||1;return{x:dx/l,z:dz/l,len:l};};
-const cross2=(p,q)=>p.x*q.z-p.z*q.x;
-const inRect=(p,r,e=0.002)=>p[0]>=r[0]-e&&p[0]<=r[2]+e&&p[1]>=r[1]-e&&p[1]<=r[3]+e;
-const inRecess=w=>(H.recesses||[]).some(r=>inRect(w.a,r.rect)&&inRect(w.b,r.rect));
-/* a külső falak körvonalának eltolása falanként adott távolsággal (pozitív: befelé) */
-function offsetRing(off){const L=H.walls.map(w=>{const d=wdir(w),o=off(w);return{p:[w.a[0]-d.z*o,w.a[1]+d.x*o],d};});
-  return L.map((l,i)=>{const k=L[(i-1+L.length)%L.length],den=cross2(k.d,l.d);if(Math.abs(den)<1e-6)return l.p;
-    const s=((l.p[0]-k.p[0])*l.d.z-(l.p[1]-k.p[1])*l.d.x)/den;return[k.p[0]+k.d.x*s,k.p[1]+k.d.z*s];});}
-/* tetőszárnyak: derékszögű alaprajznál a körvonalat téglalapokra bontja (a kis bemélyedéseket, pl. a behúzott bejáratot, a tető alá veszi);
-   minden szárny gerince a hosszabb oldalával párhuzamos, a keskenyebb szárny a szélesebbe fut bele, így a találkozásnál vápa képződik */
-function roofWings(){const R=H.roof,ring=H.walls.map(w=>w.a),r3=v=>Math.round(v*1000)/1000;
-  const one=()=>{const dx=BB.x1-BB.x0,dz=BB.z1-BB.z0;let ns=R.ridge!=="EW";if(R.type==="hip"&&(ns?dz<dx:dx<dz))ns=!ns;return[{r:[BB.x0,BB.z0,BB.x1,BB.z1],ns,ext:[0,0],out:[true,true],main:true}];};
-  if(Array.isArray(R.wings)&&R.wings.length)return R.wings.map((w,i)=>({r:w.rect,ns:w.ridge?w.ridge!=="EW":(w.rect[3]-w.rect[1])>=(w.rect[2]-w.rect[0]),ext:w.ext||[0,0],out:w.out||[true,true],main:i===0}));
-  if(H.walls.some(w=>Math.abs(w.a[0]-w.b[0])>0.002&&Math.abs(w.a[1]-w.b[1])>0.002))return one();
-  const xs=[...new Set(ring.map(p=>r3(p[0])))].sort((a,b)=>a-b),zs=[...new Set(ring.map(p=>r3(p[1])))].sort((a,b)=>a-b),nx=xs.length-1,nz=zs.length-1;
-  if(nx===1&&nz===1)return one();
-  const pip=(x,z)=>{let c=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;};
-  const IN=[...Array(nx)].map((_,i)=>[...Array(nz)].map((_,j)=>pip((xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2)));
-  /* a kis külső bemélyedéseket (legkisebb méret 1,6 m alatt) a tető alá veszi */
-  const seen=IN.map(c=>c.map(()=>false));
-  for(let i=0;i<nx;i++)for(let j=0;j<nz;j++){if(IN[i][j]||seen[i][j])continue;const comp=[],st=[[i,j]];seen[i][j]=true;
-    while(st.length){const[a,b]=st.pop();comp.push([a,b]);[[1,0],[-1,0],[0,1],[0,-1]].forEach(([da,db])=>{const u=a+da,v=b+db;if(u>=0&&v>=0&&u<nx&&v<nz&&!IN[u][v]&&!seen[u][v]){seen[u][v]=true;st.push([u,v]);}});}
-    const w=xs[Math.max(...comp.map(c=>c[0]))+1]-xs[Math.min(...comp.map(c=>c[0]))],d=zs[Math.max(...comp.map(c=>c[1]))+1]-zs[Math.min(...comp.map(c=>c[1]))];
-    if(Math.min(w,d)<1.6)comp.forEach(([a,b])=>IN[a][b]=true);}
-  /* mohó felbontás: mindig a legszélesebb (rövidebb oldala a leghosszabb), azon belül a legnagyobb, még le nem fedett téglalap; így L és T alaprajznál a szokásos keresztező tető adódik */
-  const cov=IN.map(c=>c.map(()=>false)),rects=[];
-  for(;;){let best=null;for(let i0=0;i0<nx;i0++)for(let j0=0;j0<nz;j0++)for(let i1=i0;i1<nx;i1++)for(let j1=j0;j1<nz;j1++){let ok=true;
-      for(let a=i0;a<=i1&&ok;a++)for(let b=j0;b<=j1;b++)if(!IN[a][b]||cov[a][b]){ok=false;break;}if(!ok)break;
-      const dx=xs[i1+1]-xs[i0],dz=zs[j1+1]-zs[j0],ar=dx*dz,wd=Math.min(dx,dz);if(!best||wd>best.wd+0.01||Math.abs(wd-best.wd)<=0.01&&ar>best.ar)best={i0,j0,i1,j1,ar,wd};}
-    if(!best)break;for(let a=best.i0;a<=best.i1;a++)for(let b=best.j0;b<=best.j1;b++)cov[a][b]=true;rects.push([xs[best.i0],zs[best.j0],xs[best.i1+1],zs[best.j1+1]]);}
-  if(rects.length<2)return one();
-  const ws=rects.map(r=>{const dx=r[2]-r[0],dz=r[3]-r[1];return{r,ns:dz>=dx,ext:[0,0],out:[true,true],wd:Math.min(dx,dz)};});
-  /* a szárny vége akkor rejtett, ha egy legalább olyan széles szárnyba ütközik: ott oromfal nélkül, a fél szélességével belefut */
-  const ov=(a0,a1,b0,b1)=>Math.min(a1,b1)-Math.max(a0,b0)>0.01,e=0.002;
-  ws.forEach(A=>{const[x0,z0,x1,z1]=A.r;ws.forEach(B=>{if(A===B||B.wd<A.wd-e)return;const[u0,v0,u1,v1]=B.r;
-    if(A.ns){if(Math.abs(v1-z0)<e&&ov(x0,x1,u0,u1)){A.out[0]=false;A.ext[0]=A.wd/2;}if(Math.abs(v0-z1)<e&&ov(x0,x1,u0,u1)){A.out[1]=false;A.ext[1]=A.wd/2;}}
-    else{if(Math.abs(u1-x0)<e&&ov(z0,z1,v0,v1)){A.out[0]=false;A.ext[0]=A.wd/2;}if(Math.abs(u0-x1)<e&&ov(z0,z1,v0,v1)){A.out[1]=false;A.ext[1]=A.wd/2;}}});});
-  ws.sort((a,b)=>(b.r[2]-b.r[0])*(b.r[3]-b.r[1])-(a.r[2]-a.r[0])*(a.r[3]-a.r[1]));ws[0].main=true;return ws;}
+/* a tiszta geometria (falirányok, körvonal-eltolás, tetőszárnyak) a src/geom.js-ben van; itt az aktuális házra alkalmazva */
+const inRecess=w=>GEO.inRecess(H,w),offsetRing=off=>GEO.offsetRing(H,off),roofWings=()=>GEO.roofWings(H);
 
 /* ---------- anyagok ---------- */
 const std=(o)=>new THREE.MeshStandardMaterial(Object.assign({roughness:0.85,metalness:0,envMapIntensity:0.55},o));
@@ -1355,13 +1794,15 @@ const fromTex=(t,o)=>{o=Object.assign({},o||{});const bs=o.bumpScale===undefined
 const MS={grass:fromTex(grassT,{roughness:1}),asphalt:fromTex(asphaltT,{roughness:0.95}),pave:fromTex(pavers("#A9A296",0.2,0.1),{roughness:0.9,bumpScale:0.006}),
   curb:solid("#A7A49E"),bark:solid("#5A4733",{roughness:1}),gravel:fromTex(plinth("#9A958C"),{roughness:1,bumpScale:0.01}),steel:solid("#5E6266",{metalness:0.6,roughness:0.4}),
   stainless:solid("#C7CBCF",{metalness:0.9,roughness:0.25}),unit:solid("#E4E6E7",{roughness:0.5}),black:solid("#1C1E20",{roughness:0.6}),
-  glass:std({color:C("#22303A"),roughness:0.05,metalness:0.65,envMapIntensity:1.3,emissive:C("#FFB86B"),emissiveIntensity:0}),
+  glass:PHONE?std({color:C("#22303A"),roughness:0.05,metalness:0.65,envMapIntensity:1.3,emissive:C("#FFB86B"),emissiveIntensity:0}):glassMat(),
+  skyl:std({color:C("#1B262E"),roughness:0.05,metalness:0.65,envMapIntensity:1.2,emissive:C("#FFB86B"),emissiveIntensity:0}),skyPane:new THREE.MeshBasicMaterial({color:0xffffff}),
   curtain:std({color:C("#EFE9DE"),roughness:1,transparent:true,opacity:0.85,side:THREE.DoubleSide,emissive:C("#FFD3A0"),emissiveIntensity:0}),
   lamp:std({color:C("#2B2E31"),emissive:C("#FFD39A"),emissiveIntensity:0,roughness:0.5}),
   fixture:std({color:C("#F4F2EE"),emissive:C("#FFE0B5"),emissiveIntensity:0,roughness:0.6}),
   pv:std({map:pvT,roughness:0.32,metalness:0.15,envMapIntensity:0.35}),pvFrame:solid("#B7BCC2",{metalness:0.8,roughness:0.35}),interior:solid("#1D1C1A",{roughness:1}),
-  slat:solid("#6E5A45",{roughness:0.8}),fenceMesh:solid("#2F4A33",{roughness:0.8,transparent:true,opacity:0.35,side:THREE.DoubleSide}),fencePost:solid("#2F4A33",{roughness:0.6}),
-  furn:solid("#7A6048"),soil:solid("#4A3B2E",{roughness:1}),edge:solid("#7A4A2C",{metalness:0.3,roughness:0.6}),pot:solid("#3A3D40",{roughness:0.7}),blob:solid("#4B6338",{roughness:1})};
+  slat:solid("#6E5A45",{roughness:0.8}),fenceMesh:meshFenceMat("#2B4430"),fencePost:solid("#2F4A33",{roughness:0.6}),
+  furn:solid("#7A6048"),soil:solid("#4A3B2E",{roughness:1}),edge:solid("#7A4A2C",{metalness:0.3,roughness:0.6}),pot:solid("#3A3D40",{roughness:0.7})};
+[MS.curtain,MS.fixture,MS.steel,MS.black].forEach(lvMat);
 MS.flat=fromTex(plinth("#8C8983"),{roughness:1,bumpScale:0.01});
 let M={};
 function makeMats(){Object.values(M).forEach(m=>m&&m.dispose&&m.dispose());M={};
@@ -1379,7 +1820,8 @@ function makeMats(){Object.values(M).forEach(m=>m&&m.dispose&&m.dispose());M={};
   M.timber=fromTex(boards(tb.c,0.5),{roughness:0.75});
   M.terrace=tr.k==="wood"?fromTex(boards(tr.c,0.14),{roughness:0.85}):fromTex(pavers(tr.c,0.6,0.6,hex(tr.c,-0.12)),{roughness:0.85,bumpScale:0.005});
   M.ridge=solid(hex(r.c,-0.03),{roughness:0.7,metalness:r.t==="metal"?0.45:0});
-  M.gutter=solid(r.fa,{metalness:0.5,roughness:0.4});M.shutter=fromTex(slats(f.wood?"#8A8D90":hex(f.c,0.05)),{roughness:0.6});M.metal=solid("#1D1F22",{metalness:0.55,roughness:0.42});M.clad=fromTex(boards(tb.c,0.12),{roughness:0.75});}
+  M.gutter=solid(r.fa,{metalness:0.5,roughness:0.4});M.shutter=fromTex(slats(f.wood?"#8A8D90":hex(f.c,0.05)),{roughness:0.6});M.metal=solid("#1D1F22",{metalness:0.55,roughness:0.42});M.clad=fromTex(boards(tb.c,0.12),{roughness:0.75});
+  [M.wall,M.gable,M.frame,M.metal,M.door,M.sill].forEach(lvMat);}   /* a külső falak és keretek belső oldala is a szobák fényét kapja */
 
 /* ---------- geometriai segédek ---------- */
 function setBoxUV(g,w,h,d){const uv=g.attributes.uv;const dims=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];for(let f=0;f<6;f++)for(let k=0;k<4;k++){const i=f*4+k;uv.setXY(i,uv.getX(i)*dims[f][0],uv.getY(i)*dims[f][1]);}uv.needsUpdate=true;}
@@ -1405,14 +1847,16 @@ function inFrame(ax,az,dx,dz,fn){const g=new THREE.Group();g.position.set(ax,0,a
 
 /* ---------- utca, talaj ---------- */
 MS.grass.map=photo("GRASS",2.6);MS.grass.normalMap=null;MS.grass.color.setRGB(0.78,0.85,0.70);   /* r152 óta a mipmapek lineáris térben készülnek, ettől a fű távolról világosabb lett; a tónus ezt ellensúlyozza */
-MS.grass.needsUpdate=true;
-const ground=new THREE.Mesh(new THREE.PlaneGeometry(400,400),MS.grass);ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;
-{const uv=ground.geometry.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*400,uv.getY(i)*400);}scene.add(ground);
+groundMat(MS.grass);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(1200,1200),MS.grass);ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;
+{const uv=ground.geometry.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*1200,uv.getY(i)*1200);}scene.add(ground);
 
 /* ---------- a ház ---------- */
 const house=new THREE.Group();scene.add(house);
 const nightLights=[],roomLights=[],lampSpots=[],AOHIDE=new Set();let NIGHT=0;
-function clearGroup(g){while(g.children.length){const c=g.children.pop();c.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.isSprite){o.material.map.dispose();o.material.dispose();}AOHIDE.delete(o);});}}
+/* asztali gépen a kész ház is teljes belső térrel épül: az ablakokon át a valódi, berendezett szobák látszanak */
+const RICH=!PHONE,fullInside=()=>S.mode==="walk"||S.mode==="closed"&&RICH;
+function clearGroup(g){while(g.children.length){const c=g.children.pop();c.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.isSprite){o.material.map.dispose();o.material.dispose();}AOHIDE.delete(o);});}}
 function addLight(x,y,z,dist,parent){const l=new THREE.PointLight(0xffffff,0,dist,1);   /* lineáris lecsengés: a fizikai (négyzetes) fénynél közelebb áll a korábbi, egyenletesebb esti fényhez */
   l.color.setHex(0xffc887,THREE.LinearSRGBColorSpace);l.position.set(x,y,z);(parent||house).add(l);nightLights.push(l);return l;}
 /* szobák lámpái: valódi pontfények lámpatesttel (mennyezeti, függő, fali vagy csak fény), belső nézetben sötétedéskor kapcsolnak fel.
@@ -1423,14 +1867,14 @@ function roomLamps(list,base,top,draw,above,lv){(list||[]).forEach(L=>{let[x,z]=
   else if(fx==="pendant"){const sy=Math.min(base+(L.y??2.1),ct-0.4);y=sy-0.12;if(draw){add(new THREE.CylinderGeometry(0.006,0.006,ct-sy,6),x,(ct+sy)/2,z,MS.black);add(new THREE.CylinderGeometry(0.13,0.2,0.18,32),x,sy,z);}}
   else if(fx==="wall"){const[dx,dz]={E:[1,0],W:[-1,0],S:[0,1],N:[0,-1]}[L.face||"S"];y=base+(L.y??2);add(new THREE.BoxGeometry(dx?0.08:0.14,0.22,dx?0.14:0.08),x+dx*0.04,y,z+dz*0.04);x+=dx*0.25;z+=dz*0.25;}
   if(PHONE){lampSpots.push({x,y,z,r:L.r||5,k:L.i??1,lv});return;}   /* telefonon a lámpák helyét csak feljegyzi, a fényt a közös készlet adja (lightPool) */
+  if(S.mode==="closed")return;   /* kívülről nézve a szobákat a rácsba számolt lámpafény világítja meg (light.js) */
   const l=new THREE.PointLight(0xffd6a0,0,L.r||5,2);l.position.set(x,y,z);l.userData.k=L.i??1;l.userData.lv=lv;l.visible=false;house.add(l);roomLights.push(l);});}
 /* telefon: sok pontfény képpontonként túl drága. Sétánál a hozzád legközelebbi 4 lámpa (az adott szinten) kap valódi fényt,
    a készlet mérete állandó, így mozgás közben csak a helyük és az erősségük változik, újrafordítás nélkül; áttekintő nézetekben nincs pontfény, csak meleg derítés */
 const POOL=4;
 function lightPool(){if(!PHONE||!WK.on||!roomLights.length)return;const lv=WK.y>AF-0.3?"a":"g",d=s=>(s.x-WK.x)**2+(s.z-WK.z)**2,near=lampSpots.filter(s=>s.lv===lv).sort((a,b)=>d(a)-d(b));
   roomLights.forEach((l,i)=>{const s=near[i];if(s){l.position.set(s.x,s.y,s.z);l.distance=s.r;l.userData.k=s.k;}else l.userData.k=0;l.intensity=NIGHT*l.userData.k*9*LI;});}
-function wallLine(t,a,b,ops,top,bottom){const segs=[];let cur=a;ops.slice().sort((p,q)=>p[0]-q[0]).forEach(o=>{if(o[0]>cur)segs.push([cur,o[0],bottom,top]);segs.push([o[0],o[1],bottom,o[2]]);segs.push([o[0],o[1],o[3],top]);cur=o[1];});if(cur<b)segs.push([cur,b,bottom,top]);
-  segs.forEach(s=>{if(s[3]-s[2]<0.005||s[1]-s[0]<0.005)return;box(s[0],s[2],0,s[1],s[3],t,M.wall,PAR);});}
+function wallLine(t,a,b,ops,top,bottom){GEO.wallSegs(a,b,ops,top,bottom).forEach(s=>box(s[0],s[2],0,s[1],s[3],t,M.wall,PAR));}
 /* nyílászáró a fal helyi rendszerében: a1–a2 a fal mentén, h1–h2 magasság; o a kifelé mért távolság a falsíktól */
 let curBx=0;
 function openingBase(a1,a2,h1,h2,kind){const P=(u,h,o)=>V(u,h,-o);
@@ -1473,7 +1917,7 @@ function gableWall(gw,T,cut){const d=wdir(gw),len=d.len,h=len/2*T-0.03,hide=S.op
   inFrame(gw.a[0],gw.a[1],d.x,d.z,()=>{const holes=l.map(o=>[o[0],o[2]-EH,o[1],o[3]+(hide?0:o[4])-EH]);let shape=tri(len,h,holes);
     if(c<h){const xc=c/h*len/2;shape=new THREE.Shape([new THREE.Vector2(0,0),new THREE.Vector2(len,0),new THREE.Vector2(len-xc,c),new THREE.Vector2(xc,c)]);holes.forEach(q=>shape.holes.push(new THREE.Path([new THREE.Vector2(q[0],q[1]),new THREE.Vector2(q[2],q[1]),new THREE.Vector2(q[2],q[3]),new THREE.Vector2(q[0],q[3])])));}   /* metszetben trapéz */
     const sh=new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:gw.t,bevelEnabled:false}),M.gable);sh.castShadow=sh.receiveShadow=true;sh.position.set(0,EH,0);PAR.add(sh);
-    l.forEach(o=>{opening(o[0],o[1],o[2],o[3],o[5],o[4]);if(S.mode==="closed")box(o[0]-0.4,AF,gw.t+0.45,o[1]+0.3,EH+2.3,gw.t+0.47,MS.interior,PAR,{noShadow:true});});});}
+    l.forEach(o=>{opening(o[0],o[1],o[2],o[3],o[5],o[4]);if(S.mode==="closed"&&!RICH)box(o[0]-0.4,AF,gw.t+0.45,o[1]+0.3,EH+2.3,gw.t+0.47,MS.interior,PAR,{noShadow:true});});});}
 
 function roofPlane(pts,u,v,n,edges){const RT=H.roof.layer;const top=pts.map(p=>p.clone().add(V(0,RT/n.y,0)));   /* azonos hajlásnál a rétegrend függőleges eltolás: a síkok pontosan a gerincen és az élgerinceken találkoznak */
   const mesh=(arr,m)=>{const pos=[],uv=[];const o=arr[0];const tris=arr.length===4?[[0,1,2],[0,2,3]]:[[0,1,2]];
@@ -1501,8 +1945,7 @@ function fixtures(id,above){(H.fixtures||[]).filter(f=>f.wall===id).forEach(f=>{
   else if(f.type==="number"&&!above(FL+f.h[1]))box(f.from,FL+f.h[0],-0.02,f.to,FL+f.h[1],0,MS.black,PAR);
   else if(f.type==="flue"&&!above(FL+f.h+0.14)){const c=new THREE.Mesh(new THREE.CylinderGeometry(0.065,0.065,0.22,16),MS.stainless);c.rotation.x=Math.PI/2;c.position.set(f.at,FL+f.h,-0.1);PAR.add(c);box(f.at-0.14,FL+f.h-0.14,-0.012,f.at+0.14,FL+f.h+0.14,0,MS.steel,PAR);}});}
 
-/* behúzott bejárat: helyi rendszer a nyitott oldalon, z a fülke mélysége felé */
-function recessFrame(r){const[x0,z0,x1,z1]=r.rect;return{N:{o:[x0,z0],d:[1,0],w:x1-x0,dp:z1-z0},E:{o:[x1,z0],d:[0,1],w:z1-z0,dp:x1-x0},S:{o:[x1,z1],d:[-1,0],w:x1-x0,dp:z1-z0},W:{o:[x0,z1],d:[0,-1],w:z1-z0,dp:x1-x0}}[r.open||"E"];}
+/* behúzott bejárat (a helyi rendszere: recessFrame, src/geom.js) */
 function buildRecess(r,CUT,TOPW,above){const f=recessFrame(r),W=f.w,D=f.dp,bk=r.back||0.37,doors=[];
   H.openings.forEach(o=>{if(o.type!=="front"&&o.type!=="door")return;const w=H.walls.find(x=>x.id===o.wall);if(!w||!inRecess(w))return;const d=wdir(w);
     const u=[o.from,o.to].map(t=>(w.a[0]+d.x*t-f.o[0])*f.d[0]+(w.a[1]+d.z*t-f.o[1])*f.d[1]).sort((a,b)=>a-b);doors.push({u0:u[0],u1:u[1],head:FL+o.head});});
@@ -1516,28 +1959,21 @@ function buildRecess(r,CUT,TOPW,above){const f=recessFrame(r),W=f.w,D=f.dp,bk=r.
 
 /* a terep feletti járható felületek magassága (terasz, lépcsőfokok): oszloptalpak, bútorok és dézsák ide kerülnek */
 let SUP=[];const supY=(x,z)=>SUP.reduce((h,s)=>inRect([x,z],s.r,0)?Math.max(h,s.y):h,0);
-function terraceSup(){const T=H.terrace;SUP=[];if(!T)return;const[x0,z0,x1,z1]=T.rect,DT=FL+(T.top||0);SUP.push({r:T.rect,y:DT});
-  const st=T.steps;if(st){for(let i=1;i<=st.n;i++){const y=DT*(st.n+1-i)/(st.n+1),a=(i-1)*st.depth,b=i*st.depth;
-    SUP.push({r:st.side==="W"?[x0-b,z0,x0-a,z1]:st.side==="N"?[x0,z0-b,x1,z0-a]:st.side==="S"?[x0,z1+a,x1,z1+b]:[x1+a,z0,x1+b,z1],y});}}}
+function terraceSup(){SUP=GEO.terraceSup(H);}
 function buildTerrace(){terraceSup();const T=H.terrace;if(!T)return;SUP.forEach(s=>box(s.r[0],0,s.r[1],s.r[2],s.y,s.r[3],M.terrace,house));
-  const cv=T.cover;if(cv&&S.opt.terr&&S.mode!=="section"){const[c0,d0,c1,d1]=cv.rect,zP=cv.postZ,yT=FL+cv.height,stl=S.opt.steel,pm=stl?M.metal:M.timber,ps=stl?0.05:0.07,bh=stl?0.16:0.22;
-    cv.posts.forEach(x=>{const b0=supY(x,zP);box(x-ps,b0,zP-ps,x+ps,yT,zP+ps,pm,house);if(!stl)box(x-0.09,b0,zP-0.09,x+0.09,b0+0.1,zP+0.09,MS.steel,house);});
-    box(c0,yT,d0,c1,yT+bh,d0+(stl?0.1:0.22),pm,house);box(c0,yT,d0,c0+(stl?0.1:0.14),yT+bh,d1,pm,house);box(c1-(stl?0.1:0.14),yT,d0,c1,yT+bh,d1,pm,house);
-    if(stl){for(let x=c0+0.34;x<c1-0.14;x+=0.25)box(x-0.02,yT+0.04,d0+0.1,x+0.02,yT+bh,d1,pm,house);}
-    else{for(let x=c0+0.74;x<c1-0.24;x+=0.6)box(x-0.035,yT+0.02,d0+0.02,x+0.035,yT+0.2,d1,pm,house);box(c0-0.06,yT+0.22,d0-0.08,c1+0.06,yT+0.26,d1,M.fascia,house);}}}
+  if(T.cover&&S.opt.terr&&S.mode!=="section"){const stl=S.opt.steel,pm={p:stl?M.metal:M.timber,f:MS.steel,c:M.fascia};GEO.pergola(H,stl,SUP).forEach(b=>box(b[0],b[1],b[2],b[3],b[4],b[5],pm[b[6]],house));}}
 
 let info={ridge:0,eave:0,pv:0,max:0};
 /* nézetmódok: closed kész ház (belül sötét tömb), noroof tető nélkül, section földszinti metszet, attic tetőtéri metszet, walk séta (teljes belső tér mindkét szinten) */
 function buildHouse(){clearGroup(house);nightLights.length=0;roomLights.length=0;lampSpots.length=0;seed=7;makeMats();
-  const md=S.mode,full=md==="walk"||md==="attic",CUT=md==="section"?FL+1.30:md==="noroof"?AF:null,TOPW=CUT||EH,above=h=>CUT!==null&&h>CUT;
+  const md=S.mode,full=md==="attic"||fullInside(),CUT=md==="section"?FL+1.30:md==="noroof"?AF:null,TOPW=CUT||EH,above=h=>CUT!==null&&h>CUT;
   prism(offsetRing(()=>-0.02),0,FL,M.plinth,house);
   H.walls.forEach(w=>{if(inRecess(w))return;const d=wdir(w);inFrame(w.a[0],w.a[1],d.x,d.z,()=>box(-0.03,FL-0.02,-0.03,d.len+0.03,FL+0.005,-0.005,MS.steel,PAR));});
   if(!CUT&&!full)prism(offsetRing(w=>w.t),FL,EH,MS.interior,house,{noShadow:true});
   const clip=l=>CUT===null?l:l.filter(o=>o[2]<CUT-0.05).map(o=>o[3]+o[4]>CUT?[o[0],o[1],o[2],CUT-0.01,0,o[5]]:o);
   const holes=l=>l.map(o=>[o[0],o[1],o[2],o[3]+(S.opt.hide?0:o[4])]);
   const n=H.walls.length;
-  H.walls.forEach((w,i)=>{const pw=H.walls[(i-1+n)%n],nw=H.walls[(i+1)%n],d=wdir(w);
-    const s0=cross2(wdir(pw),d)<-1e-6?-pw.t:0,s1=d.len+(cross2(d,wdir(nw))<-1e-6?nw.t:0);   /* homorú saroknál a fal a szomszéd vastagságával hosszabb */
+  H.walls.forEach((w,i)=>{const{d,s0,s1}=GEO.wallExt(H,i);   /* homorú saroknál a fal a szomszéd vastagságával hosszabb */
     const l=clip(opsOn(w.id));
     inFrame(w.a[0],w.a[1],d.x,d.z,()=>{wallLine(w.t,s0,s1,holes(l),TOPW,FL);l.forEach(o=>opening(o[0],o[1],o[2],o[3],o[5],o[4]));fixtures(w.id,above);});});
   (H.recesses||[]).forEach(r=>buildRecess(r,CUT,TOPW,above));
@@ -1545,16 +1981,16 @@ function buildHouse(){clearGroup(house);nightLights.length=0;roomLights.length=0
   if(CUT)buildInside(CUT);
   else{if(full){buildInside(FL+H.levels.ceiling,{labels:false});buildAttic(md==="attic"?AF+1.3:null);}buildRoof(md==="attic"?AF+1.3:null);}
   /* szobalámpák csak belső nézetben: kívülről nézve nincsenek a jelenetben, így nem kerülnek semmibe */
-  if(md!=="closed"&&md!=="attic")roomLamps(H.interior&&H.interior.lights,FL,FL+H.levels.ceiling,full,above,"g");
-  if(md==="walk"||md==="attic")roomLamps(H.attic&&H.attic.lights,AF,null,md==="walk",h=>md==="attic"&&h>AF+1.3,"a");
+  if(md!=="attic"&&(md!=="closed"||RICH))roomLamps(H.interior&&H.interior.lights,FL,FL+H.levels.ceiling,full,above,"g");
+  if((fullInside()||md==="attic")&&H.roof.type!=="flat")roomLamps(H.attic&&H.attic.lights,AF,null,fullInside(),h=>md==="attic"&&h>AF+1.3,"a");
   if(PHONE&&md==="walk"&&lampSpots.length)for(let i=0;i<POOL;i++){const l=new THREE.PointLight(0xffd6a0,0,5,2);l.userData.k=0;l.visible=false;house.add(l);roomLights.push(l);}
-  updateInfo();mergeGroup(house);buildFurniture();applySun();}
+  updateInfo();mergeGroup(house);glassMode();if(RICH&&md==="closed"&&!PREDONE)buildFurniture(false,true);else buildFurniture();applySun();if(RICH||md!=="closed")lvUpdate();}
 
 /* ---------- belső tér a feltöltött alaprajz szerint ---------- */
 const IN={};
 function ensureIN(){if(!IN.ready){IN.ready=true;IN.parquet=floorMat();IN.tiles=fromTex(pavers("#D6D3CC",0.6,0.3,"#BBB6AE"),{roughness:0.6,bumpScale:0.003});
     IN.white=solid("#EDEBE6",{roughness:0.6});IN.wood=std({map:veneerTex("#B48A5C",1.2),roughness:0.5,envMapIntensity:0.5});IN.grey=solid("#7E8388",{roughness:0.95});IN.bed=solid("#E4DFD5",{roughness:0.95});
-    IN.ceil=solid("#F2F1ED",{roughness:0.9,side:THREE.DoubleSide});IN.app=solid("#C9CCCF",{roughness:0.35,metalness:0.4});IN.black=solid("#26292C",{roughness:0.5});IN.door=solid("#F3F2EE",{roughness:0.5});IN.iwall=solid("#F4F3EF",{roughness:0.9});}}
+    IN.ceil=solid("#F2F1ED",{roughness:0.9,side:THREE.DoubleSide});IN.app=solid("#C9CCCF",{roughness:0.35,metalness:0.4});IN.black=solid("#26292C",{roughness:0.5});IN.door=solid("#F3F2EE",{roughness:0.5});IN.iwall=solid("#F4F3EF",{roughness:0.9});Object.values(IN).forEach(m=>{if(m.isMaterial)lvMat(m);});}}
 function buildInside(CUT,opt){const I=H.interior||{},HT=Math.min(CUT,FL+H.levels.ceiling);
   ensureIN();
   const mat=k=>IN[k]||IN.white;
@@ -1566,17 +2002,23 @@ function buildInside(CUT,opt){const I=H.interior||{},HT=Math.min(CUT,FL+H.levels
   (I.walls||[]).forEach(w=>segBox(w.a,w.b,w.t,FL,HT,IN.iwall,house));
   if(HT>FL+2.15)(I.lintels||[]).forEach(w=>{if(FL+w.h<HT)segBox(w.a,w.b,w.t,FL+w.h,HT,IN.iwall,house);});
   (I.doors||[]).forEach(d=>{const h=Math.min(2.05,HT-FL),a=V(d.a[0],FL+h/2,d.a[1]),b=V(d.b[0],FL+h/2,d.b[1]);beam(a,b,0.04,h,IN.door,house);});
+  finishing(HT);
   /* bútorok és berendezés: alaprajzi téglalap, alsó és felső él a padlótól */
   (I.furniture||[]).forEach(f=>{if(f.kind||f.model)return;const y1=FL+f.y[0],y2=Math.min(FL+f.y[1],HT);if(y2<=y1+0.005)return;box(f.rect[0],y1,f.rect[1],f.rect[2],y2,f.rect[3],mat(f.mat),house);});
   (I.objects||[]).forEach(o=>{if(o.shape!=="cyl")return;const h=Math.min(o.h,HT-FL),t=new THREE.Mesh(new THREE.CylinderGeometry(o.r,o.r,h,20),mat(o.mat));t.position.set(o.at[0],FL+h/2,o.at[1]);t.castShadow=t.receiveShadow=true;house.add(t);});
   /* lépcső karokkal és pihenővel; a metszetben is teljes magasságban látszik */
-  const st=I.stairs;if(st){const rs=H.levels.upper/st.rises;st.parts.forEach(p=>{
-    if(p.type==="landing"){const r=p.rect;box(r[0],FL,r[1],r[2],FL+p.rise*rs,r[3],IN.wood,house);return;}
-    const[sx,sz]=p.start,w=p.width,t=p.tread;for(let i=0;i<p.steps;i++){const y=FL+(p.first+i)*rs;
-      if(p.dir==="E")box(sx+i*t,FL,sz,sx+(i+1)*t,y,sz+w,IN.wood,house);else if(p.dir==="W")box(sx-(i+1)*t,FL,sz,sx-i*t,y,sz+w,IN.wood,house);
-      else if(p.dir==="N")box(sx,FL,sz-(i+1)*t,sx+w,y,sz-i*t,IN.wood,house);else box(sx,FL,sz+i*t,sx+w,y,sz+(i+1)*t,IN.wood,house);}});}
+  GEO.stairBoxes(H).forEach(b=>box(b[0],FL,b[1],b[2],b[4],b[3],IN.wood,house));
   /* helyiségnevek */
   if(!(opt&&opt.labels===false))(I.rooms||[]).forEach(r=>roomLabel(r,FL+1.0));}
+/* szegélylécek, ajtótokok, kilincsek, belső ablakpárkányok */
+const skirt=(w,y)=>segBox(w.a,w.b,w.t+0.028,y,y+0.075,IN.white,house);
+function doorTrim(list,lintels,base){(list||[]).forEach(d=>{const l=Math.hypot(d.b[0]-d.a[0],d.b[1]-d.a[1])||1,ux=(d.b[0]-d.a[0])/l,uz=(d.b[1]-d.a[1])/l,px=d.b[0]-ux*0.07,pz=d.b[1]-uz*0.07,y=base+1.0;
+    [1,-1].forEach(s=>{const ox=-uz*s,oz=ux*s;beam(V(px+ox*0.02,y,pz+oz*0.02),V(px+ox*0.06,y,pz+oz*0.06),0.011,0,MS.steel,house,true);beam(V(px+ox*0.06,y,pz+oz*0.06),V(px+ox*0.06-ux*0.12,y,pz+oz*0.06-uz*0.12),0.01,0,MS.steel,house,true);});});
+  (lintels||[]).forEach(w=>{if(!(list||[]).some(d=>[w.a,w.b].some(p=>Math.hypot(d.a[0]-p[0],d.a[1]-p[1])<0.2)))return;const l=Math.hypot(w.b[0]-w.a[0],w.b[1]-w.a[1])||1,ux=(w.b[0]-w.a[0])/l,uz=(w.b[1]-w.a[1])/l,c=0.065,t=w.t+0.03,y1=base+w.h;
+    segBox([w.a[0]-ux*c,w.a[1]-uz*c],[w.a[0]+ux*0.012,w.a[1]+uz*0.012],t,base,y1+c,IN.white,house);segBox([w.b[0]-ux*0.012,w.b[1]-uz*0.012],[w.b[0]+ux*c,w.b[1]+uz*c],t,base,y1+c,IN.white,house);segBox(w.a,w.b,t,y1-0.012,y1+c,IN.white,house);});}
+function finishing(HT){const I=H.interior||{},ring=offsetRing(w=>w.t),n=ring.length;(I.walls||[]).forEach(w=>skirt(w,FL));doorTrim(I.doors,HT>FL+2.15?I.lintels:null,FL);
+  H.walls.forEach((w,i)=>{const d=wdir(w),u=p=>(p[0]-w.a[0])*d.x+(p[1]-w.a[1])*d.z,u0=u(ring[i]),u1=u(ring[(i+1)%n]);inFrame(w.a[0],w.a[1],d.x,d.z,()=>{let c=u0;const ops=H.openings.filter(o=>o.wall===w.id).sort((a,b)=>a.from-b.from),sg=(a,b)=>{if(b-a>0.02)box(a,FL,w.t,b,FL+0.075,w.t+0.014,IN.white,PAR);};
+      ops.forEach(o=>{if(o.sill<0.1){sg(c,o.from);c=o.to;}else if(o.type==="window"&&FL+o.sill<HT)box(o.from-0.03,FL+o.sill-0.025,0.15,o.to+0.03,FL+o.sill+0.004,w.t+0.03,IN.white,PAR);});sg(c,u1);});});}
 function roomLabel(r,y){{const c=document.createElement("canvas");const g=c.getContext("2d");const f1='600 52px "IBM Plex Sans", system-ui, sans-serif',f2='400 36px "IBM Plex Sans", system-ui, sans-serif';
     const sub=r.area!=null&&r.area!==""?(typeof r.area==="number"?fmt(r.area):r.area)+" m²":"";
     g.font=f1;const tw=Math.max(g.measureText(r.name).width,(g.font=f2,g.measureText(sub).width));c.width=Math.ceil(tw+48);c.height=sub?120:76;
@@ -1587,8 +2029,8 @@ function roomLabel(r,y){{const c=document.createElement("canvas");const g=c.getC
 
 /* ---------- tetőtér ---------- */
 /* a tető alsó síkjának magassága egy alaprajzi pontban: a külső falsíkon a koszorú, befelé a hajlásszög szerint emelkedik */
-function roofUnder(x,z){const R=H.roof;if(R.type==="flat")return EH;const T=Math.tan(R.pitch*Math.PI/180);let h=-1;
-  roofWings().forEach(w=>{const[x0,z0,x1,z1]=w.r;if(x<x0-0.01||x>x1+0.01||z<z0-0.01||z>z1+0.01)return;
+function roofUnder(x,z,wings){const R=H.roof;if(R.type==="flat")return EH;const T=Math.tan(R.pitch*Math.PI/180);let h=-1;
+  (wings||roofWings()).forEach(w=>{const[x0,z0,x1,z1]=w.r;if(x<x0-0.01||x>x1+0.01||z<z0-0.01||z>z1+0.01)return;
     let d=w.ns?Math.min(x-x0,x1-x):Math.min(z-z0,z1-z);if(R.type==="hip"){const a=w.ns?z-z0:x-x0,b=w.ns?z1-z:x1-x;if(w.out[0])d=Math.min(d,a);if(w.out[1])d=Math.min(d,b);}
     h=Math.max(h,EH+Math.max(0,d)*T);});return h<0?EH:h;}
 /* tetőtéri fal: a felső éle a tető alsó síkját követi, metszetben legfeljebb a metszősík magasságáig */
@@ -1600,6 +2042,7 @@ function buildAttic(cut){const A=H.attic,CE=FL+H.levels.ceiling,inner=offsetRing
   prism(inner,CE,CE+0.01,IN.white,house,{noShadow:true,holes});prism(inner,CE+0.01,AF,IN.parquet,house,{holes});
   if(!A||H.roof.type==="flat")return;
   [...(A.knee||[]),...(A.walls||[])].forEach(w=>slopeWall(w.a,w.b,w.t,AF,IN.iwall,cut));
+  [...(A.knee||[]),...(A.walls||[])].forEach(w=>skirt(w,AF));doorTrim(A.doors,cut==null?A.lintels:null,AF);
   (A.lintels||[]).forEach(w=>{if(cut==null||AF+w.h<cut)slopeWall(w.a,w.b,w.t,AF+w.h,IN.iwall,cut);});
   (A.doors||[]).forEach(d=>{const h=Math.min(2.0,(cut??AF+3)-AF);beam(V(d.a[0],AF+h/2,d.a[1]),V(d.b[0],AF+h/2,d.b[1]),0.04,h,IN.door,house);});
   (A.furniture||[]).forEach(f=>{if(f.kind||f.model)return;const y1=AF+f.y[0],y2=Math.min(AF+f.y[1],cut??Infinity);if(y2>y1+0.005)box(f.rect[0],y1,f.rect[1],f.rect[2],y2,f.rect[3],IN[f.mat]||IN.white,house);});
@@ -1612,24 +2055,21 @@ function buildAttic(cut){const A=H.attic,CE=FL+H.levels.ceiling,inner=offsetRing
 function buildRoof(cut){const R=H.roof,only=cut!=null;if(!only){info.pv=0;info.max=0;info.ridge=0;}
   if(R.type==="flat"){if(only)return;const ring=offsetRing(()=>-(R.eave??0.3)),lay=R.layer||0.35;prism(ring,EH,EH+lay,M.fascia,house);prism(offsetRing(()=>-(R.eave??0.3)+0.04),EH+lay,EH+lay+0.01,MS.flat,house);info.ridge=EH+lay;info.eave=EH;return;}
   const th=R.pitch*Math.PI/180,T=Math.tan(th),Cs=Math.cos(th),Sn=Math.sin(th),wings=roofWings();
-  wings.forEach((w,i)=>{let[x0,z0,x1,z1]=w.r;const ns=w.ns,tag=w.main?"":String(i+1),gt=R.gableT||0.37;
-    /* oromfalak a szárny külső végein; a fő szárnyé gable-N/S/E/W, a többié gable2-N stb. */
-    if(R.type==="gable"){const g=ns?[{id:`gable${tag}-N`,a:[x0,z0],b:[x1,z0]},{id:`gable${tag}-S`,a:[x1,z1],b:[x0,z1]}]:[{id:`gable${tag}-W`,a:[x0,z1],b:[x0,z0]},{id:`gable${tag}-E`,a:[x1,z0],b:[x1,z1]}];
-      g.forEach((q,k)=>{if(w.out[k])gableWall(Object.assign(q,{t:gt}),T,cut);});}
+  wings.forEach((w,i)=>{
+    /* oromfalak a szárny külső végein */
+    GEO.wingGables(R,w,i).forEach(q=>gableWall(q,T,cut));
     if(only)return;
-    if(ns){z0-=w.ext[0];z1+=w.ext[1];}else{x0-=w.ext[0];x1+=w.ext[1];}
-    const W=ns?x1-x0:z1-z0,L=ns?z1-z0:x1-x0,toC=(x,z)=>ns?[x-x0,z-z0]:[z1-z,x-x0],own=s=>inRect(s.at,w.r)&&!wings.slice(0,i).some(o=>inRect(s.at,o.r));
+    const F=GEO.wingFrame(w),[x0,z0,x1,z1]=F.r,ns=w.ns,W=F.W,L=F.L,toC=(x,z)=>ns?[x-x0,z-z0]:[z1-z,x-x0],own=s=>inRect(s.at,w.r)&&!wings.slice(0,i).some(o=>inRect(s.at,o.r));
     const others=wings.filter(o=>o!==w).map(o=>{const a=toC(o.r[0],o.r[1]),b=toC(o.r[2],o.r[3]);return[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];});
-    inFrame(x0,ns?z0:z1,ns?1:0,ns?0:-1,()=>pitched(R,W,L,T,Cs,Sn,toC,w,(R.skylights||[]).filter(own),others));});}
+    inFrame(F.o[0],F.o[1],F.d[0],F.d[1],()=>pitched(R,W,L,T,Cs,Sn,toC,w,(R.skylights||[]).filter(own),others));});}
 /* egy tetőszárny a helyi rendszerében: x a gerincre merőleges (0…W), z a gerinc mentén (0…L); w.out: a két vég kívül van-e (oromfal, kontyolás, lefolyó) */
-function pitched(R,W,L,T,Cs,Sn,toC,w,skyl,others){const hip=R.type==="hip",OV=R.eave,RT=R.layer,out=w.out,hp=[hip&&out[0],hip&&out[1]];
-  const za=out[0]?-(hip?OV:R.verge):0,zb=L+(out[1]?(hip?OV:R.verge):0),hw=W/2,ye=EH-OV*T,xe0=-OV,xe1=W+OV,yr=EH+hw*T;
+function pitched(R,W,L,T,Cs,Sn,toC,w,skyl,others){const q=GEO.roofLocal(R,W,L,w,EH),{hip,OV,RT,out,hp,za,zb,hw,ye,xe0,xe1,yr}=q;
   const dn=(x,z,wx,wz)=>[V(x,ye-0.13,z),V(x,ye-0.4,z),V(wx,ye-0.7,wz),V(wx,0.08,wz)];
-  const u=V(0,0,1),vW=V(Cs,Sn,0),vE=V(-Cs,Sn,0),nW=V(-Sn,Cs,0),nE=V(Sn,Cs,0),oW=V(xe0,ye,za),oE=V(xe1,ye,za);
-  const A=oW,B=oE,Cc=V(xe1,ye,zb),D=V(xe0,ye,zb),R1=V(hw,yr,hp[0]?Math.min(hw,L/2):za),R2=V(hw,yr,hp[1]?Math.max(L-hw,L/2):zb);
+  const u=V(0,0,1),vW=V(Cs,Sn,0),vE=V(-Cs,Sn,0),nW=V(-Sn,Cs,0),nE=V(Sn,Cs,0),oW=V(...q.A),oE=V(...q.B);
+  const A=oW,B=oE,Cc=V(...q.C),D=V(...q.D),R1=V(...q.R1),R2=V(...q.R2);
   const tW=roofPlane([A,D,R2,R1],u,vW,nW,[1,hp[1]?0:1,0,hp[0]?0:1]),tE=roofPlane([Cc,B,R1,R2],u,vE,nE,[1,hp[0]?0:1,0,hp[1]?0:1]);
   if(hp[0])roofPlane([B,A,R1],V(-1,0,0),V(0,Sn,Cs),V(0,Cs,-Sn),[1,0,0]);if(hp[1])roofPlane([D,Cc,R2],V(1,0,0),V(0,Sn,-Cs),V(0,Cs,Sn),[1,0,0]);
-  if(S.mode==="walk"&&IN.ceil){const z0=hp[0]?Math.min(hw,L/2):0,z1=hp[1]?Math.max(L-hw,L/2):L,y=yr-0.04,e=EH-0.04,tris=[];   /* tetőtér: fehér gipszkarton a tető alatt */
+  if(fullInside()&&IN.ceil){const z0=hp[0]?Math.min(hw,L/2):0,z1=hp[1]?Math.max(L-hw,L/2):L,y=yr-0.04,e=EH-0.04,tris=[];   /* tetőtér: fehér gipszkarton a tető alatt */
     const q=(a,b,c,d)=>tris.push(a,b,c,a,c,d);q([0,e,0],[0,e,L],[hw,y,z1],[hw,y,z0]);q([W,e,L],[W,e,0],[hw,y,z0],[hw,y,z1]);if(hp[0])tris.push([W,e,0],[0,e,0],[hw,y,z0]);if(hp[1])tris.push([0,e,L],[W,e,L],[hw,y,z1]);
     const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(tris.flat(),3));g.computeVertexNormals();const me=new THREE.Mesh(g,IN.ceil);me.receiveShadow=true;PAR.add(me);}
   ridgeCap(tW[3],tW[2]);if(hp[0]){ridgeCap(tW[3],tW[0]);ridgeCap(tE[2],tE[1]);}if(hp[1]){ridgeCap(tW[2],tW[1]);ridgeCap(tE[3],tE[0]);}
@@ -1639,7 +2079,8 @@ function pitched(R,W,L,T,Cs,Sn,toC,w,skyl,others){const hip=R.type==="hip",OV=R.
   /* tetőablakok: alaprajzi középpontjuk szerint a bal (nyugati) vagy jobb (keleti) tetősíkon */
   const sky=skyl.map(s=>{const c=toC(s.at[0],s.at[1]),left=c[0]<hw,o=left?oW:oE,v=left?vW:vE,n=left?nW:nE,ss=c[1]-za,st=(left?c[0]-xe0:xe1-c[0])/Cs;
     const rc=o.clone().addScaledVector(u,ss).addScaledVector(v,st).add(V(0,RT/Cs,0));
-    onPlane(new THREE.BoxGeometry(s.w+0.12,0.09,s.h+0.12),M.frame,rc.clone().addScaledVector(n,0.03),u,n);onPlane(new THREE.BoxGeometry(s.w,0.1,s.h),MS.glass,rc.clone().addScaledVector(n,0.036),u,n);
+    onPlane(new THREE.BoxGeometry(s.w+0.12,0.09,s.h+0.12),M.frame,rc.clone().addScaledVector(n,0.03),u,n);onPlane(new THREE.BoxGeometry(s.w,0.1,s.h),MS.skyl,rc.clone().addScaledVector(n,0.036),u,n);
+    if(fullInside()){const rb=o.clone().addScaledVector(u,ss).addScaledVector(v,st);onPlane(new THREE.BoxGeometry(s.w+0.1,0.05,s.h+0.1),IN.white,rb.clone().addScaledVector(n,-0.055),u,n);onPlane(new THREE.BoxGeometry(s.w,0.05,s.h),MS.skyPane,rb.clone().addScaledVector(n,-0.062),u,n);}   /* belülről: fehér tok és az ég */
     return{pl:left?0:1,s:ss,t:st,w:s.w,h:s.h};});
   info.ridge=Math.max(info.ridge,yr+RT/Cs);info.eave=ye;if(!w.main)return;
   /* napelemek a fő szárny két hosszanti tetősíkján */
@@ -1693,31 +2134,22 @@ function houseTexts(){const m=H.meta;document.getElementById("title").textConten
 const street=new THREE.Group(),garden=new THREE.Group(),context=new THREE.Group();scene.add(street,garden,context);
 const FOLIAGE=0.8;   /* a levélkártyák és fűcsomók mipmapjei lineáris térben világosabbak lettek; ez tartja meg a korábbi tónust */
 /* lombos fák és cserjék: sok kis levélcsomó-kártya egyetlen példányosított hálóban */
-const leafTex=(()=>{const c=document.createElement("canvas");c.width=c.height=256;const g=c.getContext("2d");
-  for(let i=0;i<46;i++){const x=40+rnd()*176,y=40+rnd()*176,a=rnd()*Math.PI*2,l=18+rnd()*20;g.save();g.translate(x,y);g.rotate(a);const v=0.75+rnd()*0.4;
-    g.fillStyle=`rgb(${Math.round(70*v)},${Math.round(110*v)},${Math.round(48*v)})`;g.beginPath();g.ellipse(0,0,l,l*0.42,0,0,Math.PI*2);g.fill();g.strokeStyle="rgba(30,50,20,0.5)";g.lineWidth=1.2;g.beginPath();g.moveTo(-l,0);g.lineTo(l,0);g.stroke();g.restore();}
-  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;})();
-const LEAF=new THREE.MeshStandardMaterial({map:leafTex,alphaTest:0.45,side:THREE.DoubleSide,roughness:0.85,envMapIntensity:0.45});
+const leafTex=leafTexture(),LEAF=leafMat(leafTex);
 const LEAFDEPTH=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking,map:leafTex,alphaTest:0.45});
-function crown(cx,cy,cz,rx,ry,rz,n,size,col,cast,parent,mat){const geo=new THREE.PlaneGeometry(size,size);const im=new THREE.InstancedMesh(geo,mat||LEAF,n);const o=new THREE.Object3D(),base=CL(col).multiplyScalar(FOLIAGE);
+function crown(cx,cy,cz,rx,ry,rz,n,size,col,cast,parent,mat){if(!mat){const L=[];leafCloud(L,cx,cy,cz,rx,ry,rz,Math.round(n*1.7),size*1.05,CL(col).multiplyScalar(1.35),[cx,cy,cz,Math.max(rx,ry)]);return leafMesh(L,LEAF,cast,parent||garden);}
+  const geo=new THREE.PlaneGeometry(size,size),im=new THREE.InstancedMesh(geo,mat,n),o=new THREE.Object3D(),base=CL(col).multiplyScalar(FOLIAGE);   /* virágok */
   for(let i=0;i<n;i++){let u=rnd()*2-1,a=rnd()*Math.PI*2,f=Math.sqrt(1-u*u),k=0.55+0.45*Math.sqrt(rnd());o.position.set(cx+Math.cos(a)*f*rx*k,cy+u*ry*k,cz+Math.sin(a)*f*rz*k);
-    o.rotation.set(rnd()*Math.PI,rnd()*Math.PI,rnd()*Math.PI);o.updateMatrix();im.setMatrixAt(i,o.matrix);const c=base.clone().offsetHSL((rnd()-0.5)*0.04,0,(rnd()-0.5)*0.14+(u>0?0.04:-0.06));im.setColorAt(i,c);}
+    o.rotation.set(rnd()*Math.PI,rnd()*Math.PI,rnd()*Math.PI);o.updateMatrix();im.setMatrixAt(i,o.matrix);im.setColorAt(i,base.clone().offsetHSL((rnd()-0.5)*0.04,0,(rnd()-0.5)*0.14+(u>0?0.04:-0.06)));}
   im.castShadow=cast;im.receiveShadow=true;im.customDepthMaterial=LEAFDEPTH;(parent||garden).add(im);AOHIDE.add(im);return im;}
-function tree(x,z,h,r,col,s){seed=s;const tH=h*0.55;const t=new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.2,tH,10),MS.bark);t.position.set(x,tH/2,z);t.castShadow=true;garden.add(t);
-  for(let b=0;b<4;b++){const a=b*Math.PI/2+rnd(),L=r*0.8;const p0=V(x,tH*0.85,z),p1=V(x+Math.cos(a)*L*0.7,tH+L*0.5,z+Math.sin(a)*L*0.7);beam(p0,p1,0.07,0,MS.bark,garden,true);}
-  crown(x,tH+r*0.75,z,r,r*0.85,r,Math.round(330*r*r/4),0.85,col,true);}
+function tree(x,z,h,r,col,s){seed=s;growTree(x,z,h,r,col,garden);}
 function shrub(x,z,r,col){crown(x,r*0.75,z,r,r*0.8,r,Math.round(70*r*r/0.09),0.32,col,true);}
-const tuft=(()=>{const blade=document.createElement("canvas");blade.width=128;blade.height=128;const g=blade.getContext("2d");
-  for(let i=0;i<34;i++){const x=10+rnd()*108,hh=50+rnd()*72,lean=(rnd()-0.5)*26,v=0.7+rnd()*0.5;g.strokeStyle=`rgb(${Math.round(80*v)},${Math.round(120*v)},${Math.round(50*v)})`;g.lineWidth=2+rnd()*2;g.beginPath();g.moveTo(x,128);g.quadraticCurveTo(x+lean*0.3,128-hh*0.6,x+lean,128-hh);g.stroke();}
-  const bt=new THREE.CanvasTexture(blade);bt.colorSpace=THREE.SRGBColorSpace;
-  const p1=new THREE.PlaneGeometry(0.3,0.2),p2=new THREE.PlaneGeometry(0.3,0.2);p2.rotateY(Math.PI/2);const tg=mergeGeometries([p1,p2]);tg.translate(0,0.1,0);{const nr=tg.attributes.normal;for(let i=0;i<nr.count;i++)nr.setXYZ(i,0,1,0);nr.needsUpdate=true;}
-  return{geo:tg,mat:new THREE.MeshStandardMaterial({map:bt,alphaTest:0.4,side:THREE.DoubleSide,roughness:1,envMapIntensity:0.4})};})();
 function buildSite(){[street,garden,context].forEach(clearGroup);const st=H.site||{};seed=13;
-  const sp=st.street;if(sp){box(-60,0,sp.road[0],80,0.02,sp.road[1],MS.asphalt,street,{noShadow:true}).receiveShadow=true;     /* utca */
-    box(-60,0,sp.gutter[0],80,0.03,sp.gutter[1],MS.curb,street,{noShadow:true}).receiveShadow=true;    /* csatorna (kanaleta) */
-    box(-60,0,sp.walk[0],80,0.06,sp.walk[1],MS.pave,street,{noShadow:true}).receiveShadow=true;}    /* járda, a szabályozási vonaltól */
+  const sp=st.street;if(sp){box(-220,0,sp.road[0],240,0.02,sp.road[1],MS.asphalt,street,{noShadow:true}).receiveShadow=true;     /* utca */
+    box(-220,0,sp.gutter[0],240,0.03,sp.gutter[1],MS.curb,street,{noShadow:true}).receiveShadow=true;    /* csatorna (kanaleta) */
+    box(-220,0,sp.walk[0],240,0.06,sp.walk[1],MS.pave,street,{noShadow:true}).receiveShadow=true;}    /* járda, a szabályozási vonaltól */
   /* behaton burkolat: behajtó, körbefutó járda */
   (st.paving||[]).forEach(r=>box(r[0],0,r[1],r[2],0.035,r[3],MS.pave,garden,{noShadow:true}).receiveShadow=true);
+  (st.buildings||[]).forEach(b=>box(b.rect[0],0,b.rect[1],b.rect[2],b.h||6,b.rect[3],MS.curb,street));   /* szomszédos épületek egyszerű tömbként (a napfény-elemzésben árnyékolnak) */
   (st.trees||[]).forEach(t=>tree(t.at[0],t.at[1],t.h,t.r,t.c,t.seed));
   (st.hedges||[]).forEach(h=>{for(let x=h.x[0];x<h.x[1];x+=h.step)shrub(x,h.z,h.r,h.c);});
   /* utcai kerítés behajtókapuval, gyalogkapuval és mérőszekrénnyel; oldalt és hátul táblás drótkerítés */
@@ -1727,7 +2159,7 @@ function buildSite(){[street,garden,context].forEach(clearGroup);const st=H.site
       if(k==="gate"){for(let y=0.12;y<1.1;y+=0.13)box(a,y,fz-0.02,b,y+0.09,fz+0.02,MS.slat,garden);continue;}seg(a,b);}
     if(sf.mailbox)box(sf.mailbox[0],0.75,fz-0.35,sf.mailbox[1],1.1,fz-0.17,MS.black,garden);}
   if(P&&st.meshFence){const fe=sf?sf.z-0.2:P[3],fence=(x1,z1,x2,z2)=>{const L=Math.hypot(x2-x1,z2-z1),n=Math.ceil(L/2.5);for(let i=0;i<=n;i++){const x=x1+(x2-x1)*i/n,z=z1+(z2-z1)*i/n;box(x-0.03,0,z-0.03,x+0.03,1.6,z+0.03,MS.fencePost,garden);}
-      box(Math.min(x1,x2)-0.005,0.05,Math.min(z1,z2)-0.005,Math.max(x1,x2)+0.005,1.55,Math.max(z1,z2)+0.005,MS.fenceMesh,garden,{noShadow:true});};
+      meshPanel(x1,z1,x2,z2,0.05,1.55,garden);};
     fence(P[0],P[1],P[0],fe);fence(P[2],P[1],P[2],fe);fence(P[0],P[1],P[2],P[1]);if(!sf)fence(P[0],P[3],P[2],P[3]);}
   if(st.waterLid){const lid=new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.35,0.04,24),MS.black);lid.position.set(st.waterLid[0],0.02,st.waterLid[1]);garden.add(lid);}   /* vízmérőakna */
   /* terasz bútor: asztal hat székkel és két fotellel */
@@ -1735,16 +2167,10 @@ function buildSite(){[street,garden,context].forEach(clearGroup);const st=H.site
     [[-0.7,-0.8,0,-1],[0,-0.8,0,-1],[0.7,-0.8,0,-1],[-0.7,0.8,0,1],[0,0.8,0,1],[0.7,0.8,0,1],[-1.45,0,-1,0],[1.45,0,1,0]].forEach(c=>{const q=[cx+c[0],cz+c[1],c[2],c[3]];box(q[0]-0.2,y0+0.42,q[1]-0.2,q[0]+0.2,y0+0.46,q[1]+0.2,wood,garden);
       [[-0.17,-0.17],[0.17,-0.17],[-0.17,0.17],[0.17,0.17]].forEach(l=>box(q[0]+l[0]-0.02,y0,q[1]+l[1]-0.02,q[0]+l[0]+0.02,y0+0.42,q[1]+l[1]+0.02,wood,garden));
       if(q[3])box(q[0]-0.2,y0+0.46,q[1]+q[3]*0.17,q[0]+0.2,y0+0.88,q[1]+q[3]*0.2,wood,garden);else box(q[0]+q[2]*0.17,y0+0.46,q[1]-0.2,q[0]+q[2]*0.2,y0+0.88,q[1]+0.2,wood,garden);});}
-  /* fűcsomók a pázsiton */
-  const areas=st.lawn||[];if(areas.length){const tot=areas.reduce((a,r)=>a+(r[2]-r[0])*(r[3]-r[1]),0),N=Math.round(tot*(PHONE?5:11));
-    const im=new THREE.InstancedMesh(tuft.geo.clone(),tuft.mat,N),o=new THREE.Object3D(),base=CL("#9DBA6A").multiplyScalar(FOLIAGE);let k=0;
-    areas.forEach(r=>{const n=Math.round(N*(r[2]-r[0])*(r[3]-r[1])/tot);for(let i=0;i<n&&k<N;i++,k++){o.position.set(r[0]+rnd()*(r[2]-r[0]),0,r[1]+rnd()*(r[3]-r[1]));o.rotation.set(0,rnd()*Math.PI,0);const sc=0.55+rnd()*0.5;o.scale.set(sc,sc*(0.55+rnd()*0.35),sc);o.updateMatrix();im.setMatrixAt(k,o.matrix);im.setColorAt(k,base.clone().offsetHSL((rnd()-0.5)*0.03,0,(rnd()-0.5)*0.12));}});
-    im.count=k;im.receiveShadow=true;garden.add(im);AOHIDE.add(im);}
+  buildLawn(garden,st);   /* pázsit fűszálakból */
   mergeGroup(garden);mergeGroup(street);
   /* környezet: távoli fasor (csak hangulat) */
-  if(st.backdrop!==false){const blob=new THREE.IcosahedronGeometry(1,1),n=90,im=new THREE.InstancedMesh(blob,MS.blob,n),o=new THREE.Object3D();
-    for(let i=0;i<n;i++){const a=rnd()*Math.PI*2,d=110+rnd()*80,sc=5+rnd()*7;o.position.set(XM+Math.cos(a)*d,sc*0.6,ZM+Math.sin(a)*d);o.scale.set(sc,sc*(0.9+rnd()*0.5),sc);o.updateMatrix();im.setMatrixAt(i,o.matrix);}
-    context.add(im);}
+  if(st.backdrop!==false)buildTreeline(context,st);
   garden.visible=S.opt.trees;}
 
 /* ---------- kerti ágyások: levendula, díszfű, buxus a teraszon ---------- */
@@ -1770,31 +2196,38 @@ function buildBeds(){clearGroup(bedsG);const B=H.site&&H.site.beds;
 
 /* ---------- nap ---------- */
 const dirName=a=>["É","ÉK","K","DK","D","DNy","Ny","ÉNy"][Math.round((((a%360)+360)%360)/45)%8];
-function applySun(rebuildEnv){const LAT=(H.meta.lat??46)*Math.PI/180,ROT=(H.meta.rotation??0)*Math.PI/180;
-  const dec=parseFloat(document.getElementById("season").value)*Math.PI/180,hr=parseFloat(document.getElementById("hour").value);
-  const HA=(hr-12)*15*Math.PI/180;const alt=Math.asin(Math.sin(LAT)*Math.sin(dec)+Math.cos(LAT)*Math.cos(dec)*Math.cos(HA));
-  const azT=Math.atan2(Math.sin(HA),Math.cos(HA)*Math.sin(LAT)-Math.tan(dec)*Math.cos(LAT)),az=azT-ROT;
-  const d=V(-Math.sin(az)*Math.cos(alt),Math.sin(alt),Math.cos(az)*Math.cos(alt));
+/* a napállás a telek földrajzi helyéből, a választott napból és a helyi óraidőből (CET/CEST) számolódik: src/sun.js */
+const SUNYEAR=new Date().getFullYear();
+function applySun(rebuildEnv){const site=SUN.site(H),[mo,da]=document.getElementById("season").value.split("-").map(Number),hr=parseFloat(document.getElementById("hour").value);
+  const sp=SUN.at(SUNYEAR,SUN.doy(SUNYEAR,mo,da),hr*60,site),alt=sp.alt,d=V(...SUN.sunDir(sp,site.rotation));
   sun.position.copy(sun.target.position).addScaledVector(d,60);
   [sky,envSky].forEach(s=>s.material.uniforms.sunPosition.value.copy(d));
   const altD=alt*180/Math.PI,day=THREE.MathUtils.clamp((altD+5)/15,0,1),low=THREE.MathUtils.clamp(1-altD/14,0,1);
   sun.intensity=(altD>0?3.8*THREE.MathUtils.smoothstep(altD,0,25)+0.3:0)*LI;
   sun.color.setRGB(1,0.93-0.25*low,0.84-0.45*low);
-  hemi.intensity=(0.06+0.16*day+0.22*(1-day))*LI;hemi.color.setRGB(0.87+0.13*day,0.93,1);
-  renderer.toneMappingExposure=0.3+0.24*day;
+  SKYU.uNight.value=1-THREE.MathUtils.smoothstep(altD,-3.5,1.5);SKYU.uDusk.value=THREE.MathUtils.smoothstep(altD,-13,-3);SKYU.uDay.value=day;
+  hemi.intensity=(0.06+0.16*day+0.22*(1-day))*LI;hemi.color.setRGB(0.87+0.13*day,0.93,1);{const du=SKYU.uDusk.value*SKYU.uNight.value;hemi.intensity*=1+1.1*du;hemi.color.lerp(new THREE.Color(0.62,0.74,1),0.8*du);}
+  renderer.toneMappingExposure=(0.3+0.24*day)*(1-0.2*THREE.MathUtils.smoothstep(altD,28,66));   /* magas nyári napnál szűkebb rekesz */
   scene.fog.color.setRGB(0.80,0.85,0.89).lerp(new THREE.Color(0.89,0.78,0.66),low*0.6*day).lerp(new THREE.Color(0.10,0.13,0.19),1-day);
-  const night=1-day;MS.glass.emissiveIntensity=night*(WK.on?0:1.4);walkFill.intensity=WK.on?(0.18+night*0.3)*LI:0;scene.environmentIntensity=WK.on?0.5:1;   /* belül az égbolt fénye nem jut be mindenhonnan: kevesebb égfény, meleg derítés */MS.curtain.emissiveIntensity=night*0.55;MS.lamp.emissiveIntensity=night*3;
+  const night=1-day;MS.skyl.emissiveIntensity=night*(WK.on?0:1.1);if(PHONE)MS.glass.emissiveIntensity=night*(WK.on?0:1.4);
+  MS.skyPane.color.setRGB(0.75,0.88,1.05).multiplyScalar(0.03+1.5*day);
+  {const e=0.03+0.97*THREE.MathUtils.smoothstep(altD,-4,30);ENVG.ground.color.setRGB(0.235,0.25,0.195).multiplyScalar(e*1.55);ENVG.trees.color.setScalar(e*0.8);treelineMat().color.setRGB(1,1-0.10*low,1-0.28*low).multiplyScalar(0.035+0.965*day*day);}
+  walkFill.intensity=WK.on?(0.18+night*0.3)*LI:0;scene.environmentIntensity=WK.on?0.5:1;   /* belül az égbolt fénye nem jut be mindenhonnan: kevesebb égfény, meleg derítés */MS.curtain.emissiveIntensity=night*0.55;MS.lamp.emissiveIntensity=night*3;
   /* belső nézetben, ha sötét van, égnek a szobák lámpái (a fények száma csak a kapcsoláskor változik).
      A külső lámpák is csak sötétben vannak a jelenetben: nappal 0 erősséggel is minden képpontnál kiszámolná őket a GPU */
-  NIGHT=night;const lit=night>0.05;nightLights.forEach(l=>{l.visible=lit;l.intensity=night*2.4*LI;});roomLights.forEach(l=>{l.visible=lit;l.intensity=night*l.userData.k*9*LI;});lightPool();
+  NIGHT=night;lvLevels();const lit=night>0.05;nightLights.forEach(l=>{l.visible=lit;l.intensity=night*2.4*LI;});roomLights.forEach(l=>{l.visible=lit;l.intensity=night*l.userData.k*9*LI;});lightPool();
   if(PHONE&&!WK.on&&S.mode!=="closed")walkFill.intensity=lit?night*0.45*LI:0;MS.fixture.emissiveIntensity=lit?night*2.2:0;
   if(FM)FM.led.emissiveIntensity=lit&&S.mode!=="closed"?0.6+night*2.4:0.6;
   if(rebuildEnv!==false){if(envRT)envRT.dispose();envRT=pmrem.fromScene(envScene,0.02);scene.environment=envRT.texture;}
   const hh=Math.floor(hr),mm=Math.round((hr-hh)*60),t=`${hh}:${String(mm).padStart(2,"0")}`;
-  document.getElementById("sunread").textContent=altD>0?`${t}, napmagasság ${Math.round(altD)}°, a nap ${dirName(azT*180/Math.PI+180)} felől süt`:`${t}, a nap a horizont alatt van, esti világítás`;
+  document.getElementById("sunread").textContent=altD>0?`${t}, napmagasság ${Math.round(altD)}°, a nap ${dirName(sp.az*180/Math.PI)} felől süt`:`${t}, a nap a horizont alatt van, esti világítás`;
   invalidate();}
 document.getElementById("season").onchange=()=>applySun(true);
 const hourEl=document.getElementById("hour");hourEl.oninput=()=>applySun(false);hourEl.onchange=()=>applySun(true);
+
+/* ---------- napfény-elemzés: a ház árnyékoló modellje (src/sunmodel.js); csak akkor készül újra, ha a ház vagy egy árnyékot érintő beállítás változott ---------- */
+let SUNOCC=null,sunOccKey="";
+function sunOccluders(){const o={terr:S.opt.terr,steel:S.opt.steel,trees:S.opt.trees,rol:S.opt.rol},k=HVER+JSON.stringify(o);if(k!==sunOccKey){sunOccKey=k;SUNOCC=SUNM.build(H,o);}return SUNOCC;}
 
 /* ---------- nézetek ---------- */
 let goal=null,VIEWS={};const reduce=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1876,7 +2309,7 @@ function thumbShot(){try{const v=VIEWS[Object.keys(VIEWS)[0]];if(!v)return null;
 const dimsOf=h=>{const xs=h.walls.map(w=>w.a[0]),zs=h.walls.map(w=>w.a[1]);return`${fmt(Math.max(...xs)-Math.min(...xs))} × ${fmt(Math.max(...zs)-Math.min(...zs))} m`;};
 function renderHouses(){const L=store.get(LKEY)||[],el=document.getElementById("houselist"),cur=libId();
   const item=(id,title,sub,th,del)=>`<li><button class="hitem${id===cur?" cur":""}" data-open="${esc(id)}" ${id===cur?'aria-current="true"':""}>${th?`<img src="${th}" alt="">`:`<span class="noimg"></span>`}<span><b>${esc(title)}</b><small>${esc(sub)}</small></span></button>${del?`<button class="btn x" data-hdel="${esc(id)}" aria-label="${esc(title)} törlése" title="Törlés">×</button>`:""}</li>`;
-  el.innerHTML=item("default",DEFAULT_HOUSE.meta.title,"Az eredeti ház, a tervek szerint",store.get("haz3d:defthumb"),false)+L.map(e=>item(e.id,e.title,`${new Date(e.date).toLocaleDateString("hu-HU")} · ${dimsOf(e.house)}`,e.thumb,true)).join("");
+  el.innerHTML=item("default",DEFAULT_HOUSE.meta.title,"Az eredeti ház, a tervek szerint",store.get("haz3d:defthumb2"),false)+L.map(e=>item(e.id,e.title,`${new Date(e.date).toLocaleDateString("hu-HU")} · ${dimsOf(e.house)}`,e.thumb,true)).join("");
   el.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{const id=b.dataset.open;if(id===cur)return;if(id==="default")return loadData(DEFAULT_HOUSE);const e=(store.get(LKEY)||[]).find(x=>x.id===id);if(e)loadData({format:"haz3d",house:e.house,design:e.design});});
   el.querySelectorAll("[data-hdel]").forEach(b=>b.onclick=()=>{const e=(store.get(LKEY)||[]).find(x=>x.id===b.dataset.hdel);if(!e||!confirm(`Törlöd a listából: „${e.title}”?`))return;store.set(LKEY,(store.get(LKEY)||[]).filter(x=>x!==e&&x.id!==e.id));renderHouses();
     toast(`Törölve: ${e.title}`,false,{label:"Visszavonás",fn:()=>{const L2=store.get(LKEY)||[];L2.unshift(e);store.set(LKEY,L2);renderHouses();}});});
@@ -1902,7 +2335,7 @@ function normalizeHouse(h){const err=m=>{throw new Error(m);};const num=v=>typeo
   h.levels=Object.assign({floor:0.5,wallTop:3.0,upper:2.9,ceiling:2.7},h.levels||{});
   h.roof=Object.assign({type:"gable",ridge:"NS",pitch:30,eave:0.6,verge:0.3,layer:0.25,gableT:0.37,skylights:[],pv:{count:24}},h.roof||{});
   if(!["gable","hip","flat"].includes(h.roof.type))h.roof.type="gable";
-  h.meta=Object.assign({title:"Importált ház",subtitle:"",lat:46,rotation:0},h.meta||{});
+  h.meta=Object.assign({title:"Importált ház",subtitle:"",lat:46,lon:20,rotation:0},h.meta||{});
   ["recesses","fixtures"].forEach(k=>{if(!Array.isArray(h[k]))h[k]=[];});h.interior=h.interior||{};h.terrace=h.terrace||null;h.site=h.site||{backdrop:true};
   if(!h.id)h.id="h"+Date.now().toString(36);h.format="haz3d-house";h.version=1;return h;}
 function loadData(obj,name){let house,dsg=null,vars=null;
@@ -1958,7 +2391,6 @@ document.querySelectorAll("#tabs [data-tab]").forEach((b,i,all)=>{b.onclick=()=>
 
 /* ---------- séta a házban: első személyű nézet; a falak és bútorok megállítanak, a lépcsőn fel lehet menni ---------- */
 const WK={on:false,x:0,z:0,y:0,ys:0,yaw:0,pitch:-0.06,keys:{},obs:[],surf:[],prev:null,target:null,R:0.22};
-const pipt=(ring,x,z)=>{let c=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;};
 const segD=(x,z,a,b)=>{const dx=b[0]-a[0],dz=b[1]-a[1],L2=dx*dx+dz*dz||1e-9;let t=((x-a[0])*dx+(z-a[1])*dz)/L2;t=Math.max(0,Math.min(1,t));return Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t);};
 /* akadályok (vastag szakaszok és téglalapok magassági tartománnyal) és járható felületek (magasság, alsó él) a ház adataiból */
 function walkWorld(){const O=[],SF=[],n=H.walls.length,I=H.interior||{},A=H.attic,CE=FL+H.levels.ceiling,rect=(r,y,y0)=>SF.push({t:(x,z)=>x>=r[0]&&x<=r[2]&&z>=r[1]&&z<=r[3],y,y0});
@@ -1999,16 +2431,17 @@ function walkStep(dt){const k=WK.keys;let f=(k.KeyW||k.ArrowUp||k.fw?1:0)-(k.Key
   camera.position.set(WK.x,WK.ys+1.62,WK.z);camera.rotation.set(WK.pitch,WK.yaw,0,"YXZ");
   if(moved){const lv=WK.y>AF-0.3?"Tetőtér":WK.y>FL-0.1&&pipt(H.walls.map(w=>w.a),WK.x,WK.z)?"Földszint":"Kert";const el=document.getElementById("walkfloor");if(el.textContent!==lv)el.textContent=lv;if(NIGHT>0.05)lightPool();}
   return moved;}
-function glassWalk(on){MS.glass.transparent=on;MS.glass.opacity=on?0.2:1;MS.glass.depthWrite=!on;MS.glass.needsUpdate=true;}
+/* telefonon a kész ház ablakai tömör, sötét üvegek (a belső tér nem épül meg); minden más nézetben átlátszó az üveg */
+function glassMode(){if(!PHONE)return;const on=S.mode!=="closed";if(MS.glass.transparent===on)return;MS.glass.transparent=on;MS.glass.opacity=on?0.2:1;MS.glass.depthWrite=!on;MS.glass.needsUpdate=true;}
 function enterWalk(){if(WK.on)return;cancelPlace();SEL=null;if(tctl)tctl.detach();syncFurnUI();WK.prev={mode:S.mode,p:camera.position.clone(),t:controls.target.clone(),fov:camera.fov};WK.on=true;S.mode="walk";goal=null;
-  buildHouse();walkWorld();controls.enabled=false;camera.fov=62;camera.near=0.05;camera.updateProjectionMatrix();glassWalk(true);applySun(false);
+  buildHouse();walkWorld();controls.enabled=false;camera.fov=62;camera.near=0.05;camera.updateProjectionMatrix();applySun(false);
   /* kezdőpont: a bejárati ajtó előtt, befelé nézve */
   const fr=H.openings.find(o=>o.type==="front")||H.openings.find(o=>o.type==="door"||o.type==="slide");let x=XM,z=BB.z1+3,yaw=0;
   if(fr){const w=H.walls.find(q=>q.id===fr.wall);if(w){const d=wdir(w),c=(fr.from+fr.to)/2,px=w.a[0]+d.x*c,pz=w.a[1]+d.z*c,nx=d.z,nz=-d.x;
     for(let k=2.2;k<7;k+=0.4){if(walkFree(px+nx*k,pz+nz*k,FL)!==null){x=px+nx*k;z=pz+nz*k;break;}}yaw=Math.atan2(nx,nz);}}
   WK.x=x;WK.z=z;WK.y=WK.ys=floorAt(x,z,FL)??0;WK.yaw=yaw;WK.pitch=-0.06;WK.keys={};WK.target=null;
   document.getElementById("walkhud").hidden=false;document.body.classList.add("walking");syncModeUI();walkStep(0);invalidate();}
-function exitWalk(){if(!WK.on)return;WK.on=false;S.mode=WK.prev.mode;glassWalk(false);WK.keys={};
+function exitWalk(){if(!WK.on)return;WK.on=false;S.mode=WK.prev.mode;WK.keys={};
   camera.fov=WK.prev.fov;camera.near=0.1;camera.updateProjectionMatrix();camera.position.copy(WK.prev.p);controls.target.copy(WK.prev.t);controls.enabled=true;camera.lookAt(controls.target);controls.update();
   buildHouse();document.getElementById("walkhud").hidden=true;document.body.classList.remove("walking");syncModeUI();invalidate();}
 /* séta: húzással körbenézés, kattintással odasétál, billentyűk és képernyőgombok a mozgáshoz */
@@ -2027,7 +2460,7 @@ function exitWalk(){if(!WK.on)return;WK.on=false;S.mode=WK.prev.mode;glassWalk(f
     if(e.key==="Escape"&&!document.querySelector("dialog[open]")){exitWalk();return;}if(MOVE.test(e.code)){WK.keys[e.code]=true;e.preventDefault();invalidate();}});
   addEventListener("keyup",e=>{if(WK.keys[e.code])WK.keys[e.code]=false;});addEventListener("blur",()=>{WK.keys={};});
   document.getElementById("walkExit").onclick=exitWalk;
-  if(/debug/.test(location.hash))window.__dbg={WK,scene,renderer,camera,renderFrame,MODELS,modelTemplate,MODELCACHE,prewarm:()=>prewarm(),buildFurniture:(...a)=>buildFurniture(...a),garden,house,sky,context,street,ground,bedsG,get furnG(){return furnG;},loopFn:()=>LOOP,enterWalk,exitWalk,floorAt,walkFree,inv:invalidate,get H(){return H;},proj:(x,y,z)=>{const v=V(x,y,z).project(camera),r=renderer.domElement.getBoundingClientRect();return[r.left+(v.x+1)/2*r.width,r.top+(1-v.y)/2*r.height];}};}   /* csak teszteléshez */
+  if(/debug/.test(location.hash))window.__dbg={LV,SKYU,MS,IN,THREE,sunOccluders,WK,scene,renderer,camera,renderFrame,MODELS,modelTemplate,MODELCACHE,prewarm:()=>prewarm(),buildFurniture:(...a)=>buildFurniture(...a),garden,house,sky,context,street,ground,bedsG,get furnG(){return furnG;},loopFn:()=>LOOP,enterWalk,exitWalk,floorAt,walkFree,inv:invalidate,get H(){return H;},proj:(x,y,z)=>{const v=V(x,y,z).project(camera),r=renderer.domElement.getBoundingClientRect();return[r.left+(v.x+1)/2*r.width,r.top+(1-v.y)/2*r.height];}};}   /* csak teszteléshez */
 
 /* ---------- bútorok a 3D-ben: külön csoportban, metszetben vágósíkkal; a modellek a háttérben töltődnek ---------- */
 const furnG=new THREE.Group();scene.add(furnG);let FBOX=[],furnTok=0;
@@ -2045,16 +2478,17 @@ const listIn=(h,lv)=>lv==="interior"?((h.interior=h.interior||{}).furniture=h.in
 /* a bútorok egy összevont csoportban: anyagonként egy háló (kevés rajzolási hívás); a kijelölt bútor külön marad, hogy mozgatható legyen.
    Ha a ház adatai és a látható szintek nem változtak (pl. „Tető nélkül” ↔ „Földszint”), csak a vágósík módosul, újraépítés nélkül. */
 let furnKey="",FMATS=new Set();
-function buildFurniture(force){const md=S.mode,cut=md==="section"?FL+1.3:md==="noroof"?AF:md==="attic"?AF+1.3:null;house.visible=!H.meta.hideBuilt;
+/* shellOnly: induláskor a bútorok nélkül; a modellek kibontása a háttérben, az előtöltéssel együtt történik */
+function buildFurniture(force,shellOnly){const md=S.mode,cut=md==="section"?FL+1.3:md==="noroof"?AF:md==="attic"?AF+1.3:null;house.visible=!H.meta.hideBuilt;
   FCUT.value=cut??1e6;
-  const L=[["models",0,0]];if(md!=="closed"){if(md!=="attic")L.push(["interior",FL,FL+H.levels.ceiling]);if((md==="walk"||md==="attic")&&H.attic&&H.roof.type!=="flat")L.push(["attic",AF,null]);}
+  const L=[["models",0,0]];if(md!=="closed"||RICH&&!shellOnly){if(md!=="attic")L.push(["interior",FL,FL+H.levels.ceiling]);if((fullInside()||md==="attic")&&H.attic&&H.roof.type!=="flat")L.push(["attic",AF,null]);}
   const key=HVER+"|"+L.map(l=>l[0]).join()+"|"+(SEL?SEL.lv+":"+SEL.i:"");if(!force&&key===furnKey){invalidate();return;}furnKey=key;
   const tok=++furnTok,items=[];L.forEach(([lv,base,ceil])=>{const list=lv==="interior"?(H.interior||{}).furniture:lv==="attic"?H.attic.furniture:H.models;(list||[]).forEach((f,i)=>items.push({f,lv,i,base,ceil}));});
   const T=new Map();Promise.all([...new Set(items.map(x=>x.f.model).filter(Boolean))].map(id=>modelTemplate(id).then(t=>T.set(id,t)).catch(e=>console.warn("A modell nem tölthető be:",id,e)))).then(()=>{
     if(tok!==furnTok)return;clearGroup(furnG);FBOX=[];const objs=[];let selObj=null;
     items.forEach(({f,lv,i,base,ceil})=>{const o=f.kind?furnitureObject(f,base,ceil):f.model&&T.has(f.model)?modelInstance(T.get(f.model),f,base,ceil??roofUnder(f.at[0],f.at[1])-0.05):null;if(!o)return;
-      o.userData.ref={lv,i};o.updateMatrixWorld(true);o.traverse(m=>{if(m.isMesh)(Array.isArray(m.material)?m.material:[m.material]).forEach(x=>{cutMat(x);FMATS.add(x);});});
-      FBOX.push({box:new THREE.Box3().setFromObject(o),lv,i,o});if(SEL&&SEL.lv===lv&&SEL.i===i)selObj=o;else objs.push(o);});
+      o.userData.ref={lv,i};o.updateMatrixWorld(true);o.traverse(m=>{if(m.isMesh)(Array.isArray(m.material)?m.material:[m.material]).forEach(x=>{lvMat(cutMat(x));FMATS.add(x);});});
+      FBOX.push({box:new THREE.Box3().setFromObject(o),lv,i,o});if(SEL&&SEL.lv===lv&&SEL.i===i&&(md!=="closed"||lv==="models"))selObj=o;else objs.push(o);});
     mergeDeep(objs,furnG);warmLights();if(selObj){selObj.traverse(m=>{if(m.isMesh&&!Array.isArray(m.material))m.customDepthMaterial=cutDepth(m.material);});furnG.add(selObj);selectObj(selObj);}else if(tctl)tctl.detach();
     if(WK.on)walkWorld();invalidate();});}
 /* több objektum összes hálója világkoordinátában, anyagonként összevonva; a tömörített (kvantált) attribútumokat előbb lebegőpontossá alakítja */
@@ -2129,7 +2563,7 @@ function renderOwn(){const el=document.getElementById("owncat"),A=H.assets||{},i
     if(PLACE){const objs=[...house.children,ground,...furnG.children,...street.children,...garden.children.filter(o=>!o.isInstancedMesh)],hit=ray.intersectObjects(objs,true).find(h=>h.distance<80&&!(h.object.material&&h.object.material.userData&&h.object.material.userData.cut&&h.point.y>FCUT.value));
       if(hit){let n=furnG.children.includes(hit.object)?hit.object:null;let o=hit.object;while(o&&!n){if(o.parent===furnG)n=o;o=o.parent;}placeAt(hit.point,!!n);}return;}
     if(document.getElementById("tab-furn").hidden)return;
-    let best=null,pt=new THREE.Vector3();FBOX.forEach(b=>{if(b.box.max.y-b.box.min.y<0.02&&b.o.userData.ref.lv!=="interior")return;const q=ray.ray.intersectBox(b.box,pt);if(q){const d=q.distanceTo(ray.ray.origin);if(!best||d<best.d)best={d,b};}});
+    let best=null,pt=new THREE.Vector3();FBOX.forEach(b=>{if(S.mode==="closed"&&b.o.userData.ref.lv!=="models")return;if(b.box.max.y-b.box.min.y<0.02&&b.o.userData.ref.lv!=="interior")return;const q=ray.ray.intersectBox(b.box,pt);if(q){const d=q.distanceTo(ray.ray.origin);if(!best||d<best.d)best={d,b};}});
     if(best)select(best.b.lv,best.b.i);else select(null);});}
 addEventListener("keydown",e=>{if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)||document.querySelector("dialog[open]"))return;
   if(e.key==="Escape"){if(PLACE)cancelPlace();else if(SEL)select(null);}else if((e.key==="Delete"||e.key==="Backspace")&&SEL){e.preventDefault();document.getElementById("selDel").click();}});
@@ -2158,14 +2592,14 @@ async function importGlb(file){try{if(!/\.glb$/i.test(file.name))throw new Error
 
 /* ---------- exportálás GLB modellként: ház, berendezés, kert (az égbolt és a feliratok nélkül) ---------- */
 document.getElementById("bExportGlb").onclick=async()=>{toast("A 3D modell készül…");const hidden=[];
-  try{const{GLTFExporter}=await import("three/addons/exporters/GLTFExporter.js");scene.traverse(o=>{if(o.visible&&(o.isSprite||o===sky||o===context)){o.visible=false;hidden.push(o);}});
+  try{const{GLTFExporter}=await import("three/addons/exporters/GLTFExporter.js");scene.traverse(o=>{if(o.visible&&(o.isSprite||o===sky||o===context||o.userData.noExport)){o.visible=false;hidden.push(o);}});
     const glb=await new GLTFExporter().parseAsync([ground,street,garden,bedsG,house,furnG].filter(o=>o.visible),{binary:true,onlyVisible:true,maxTextureSize:1024});
     download(`${slug(H.meta.title)}.glb`,glb,"model/gltf-binary");toast("A 3D modell letöltve (.glb). Blenderben, SketchUpban vagy a Windows 3D-megjelenítőjében is megnyitható.");}
   catch(e){toast("Az exportálás nem sikerült: "+e.message,true);}finally{hidden.forEach(o=>o.visible=true);invalidate();}};
 
 /* ---------- előtöltés: az oldal betöltése után, üresjáratokban kibontja a modelleket, feltölti a textúrákat és a háttérben lefordítja az árnyalókat,
    így a belső nézetek első megnyitásakor nincs várakozás. Minden lépés egy-egy üres pillanatba kerül, hogy a kezelés közben se akadjon. ---------- */
-let PREWARM=null;
+let PREWARM=null;var PREDONE=false;
 const idle=()=>new Promise(r=>window.requestIdleCallback?requestIdleCallback(()=>r(),{timeout:600}):setTimeout(r,40));
 function prewarm(){return PREWARM||(PREWARM=(async()=>{try{
   await idle();ensureIN();await idle();furnMats();
@@ -2174,7 +2608,7 @@ function prewarm(){return PREWARM||(PREWARM=(async()=>{try{
   /* ugyanúgy összevonva, mint az élő nézetben: az árnyalók így pontosan ugyanazok a változatok lesznek */
   const tmp=new THREE.Group(),objs=[];
   for(const {f,base,ceil} of items){const o=f.kind?furnitureObject(f,base,ceil):f.model&&T.has(f.model)?modelInstance(T.get(f.model),f,base,ceil):null;if(o){o.updateMatrixWorld(true);objs.push(o);}}
-  const fm=new Set();objs.forEach(o=>o.traverse(m=>{if(m.isMesh)(Array.isArray(m.material)?m.material:[m.material]).forEach(x=>{cutMat(x);FMATS.add(x);fm.add(x);});}));
+  const fm=new Set();objs.forEach(o=>o.traverse(m=>{if(m.isMesh)(Array.isArray(m.material)?m.material:[m.material]).forEach(x=>{lvMat(cutMat(x));FMATS.add(x);fm.add(x);});}));
   await idle();mergeDeep(objs,tmp);
   Object.values(IN).forEach(m=>{if(m&&m.isMaterial)tmp.add(new THREE.Mesh(new THREE.PlaneGeometry(0.01,0.01),m));});
   /* textúrák feltöltése egyenként, üresjáratokban */
@@ -2183,7 +2617,8 @@ function prewarm(){return PREWARM||(PREWARM=(async()=>{try{
   /* árnyalók a metszeti (kétoldalas) és a sétáló (eredeti oldalú) változatban is, párhuzamos fordítással */
   tmp.traverse(m=>{if(m.isMesh&&!Array.isArray(m.material))tmp.add(Object.assign(new THREE.Mesh(m.geometry,cutDepth(m.material)),{matrixAutoUpdate:false}));});   /* árnyékanyagok is */
   await idle();await renderer.compileAsync(tmp,camera,scene);
-  tmp.traverse(m=>{if(m.isMesh&&!MODELGEOS.has(m.geometry))m.geometry.dispose();});}catch(e){console.warn("Előtöltés:",e);}})());}
+  tmp.traverse(m=>{if(m.isMesh&&!MODELGEOS.has(m.geometry))m.geometry.dispose();});}catch(e){console.warn("Előtöltés:",e);}
+  PREDONE=true;if(RICH&&S.mode==="closed")buildFurniture();})());}   /* kész: az ablakok mögött megjelennek a bútorok */
 
 /* ---------- mérés: két pont a modellen, a távolság felirattal (a vonal és a felirat mindig látszik, falon át is) ---------- */
 const MEAS={on:false,a:null,list:[]},measG=new THREE.Group();scene.add(measG);
@@ -2295,12 +2730,12 @@ function resize(){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)retur
 function initAO(){if(!SSAOPass)return;try{const z=aoSize();ao=new SSAOPass(scene,camera,z[0],z[1]);ao.kernelRadius=0.55;ao.minDistance=0.00002;ao.maxDistance=0.0018;}catch(e){ao=null;}}
 /* a sarkok árnyalása visszafogottan (AO_MAX) és megállás után fokozatosan erősödve; a fokozás képkockái a már kiszámolt árnyalást használják újra */
 const AO_MAX=0.35,AO_FADE=450;let aoMix=null;
-function renderFrame(hq=true,k=1,reuse=false){measScale();extrasFrame();if(shadowsDirty){renderer.shadowMap.needsUpdate=true;shadowsDirty=false;}renderer.setRenderTarget(null);renderer.render(scene,camera);
-  if(!hq||!ao||!S.opt.ao||WK.on)return;   /* sétánál közelről az árnyalás elmosódna */
+function renderFrame(hq=true,k=1,reuse=false){measScale();extrasFrame();lawnLOD();if(shadowsDirty){renderer.shadowMap.needsUpdate=true;shadowsDirty=false;}renderer.setRenderTarget(null);renderer.render(scene,camera);
+  if(!hq||!ao||!S.opt.ao)return;ao.kernelRadius=WK.on?0.28:0.55;ao.minDistance=WK.on?0.000012:0.00002;ao.maxDistance=WK.on?0.0006:0.0018;   /* sétánál kisebb sugárral: a bútorok lábánál és a sarkokban ad árnyékot */
   if(!aoMix)aoMix=new THREE.ShaderMaterial({uniforms:{tDiffuse:{value:null},strength:{value:1}},depthTest:false,depthWrite:false,transparent:true,blending:THREE.CustomBlending,blendSrc:THREE.DstColorFactor,blendDst:THREE.ZeroFactor,blendSrcAlpha:THREE.DstAlphaFactor,blendDstAlpha:THREE.ZeroFactor,
     vertexShader:"varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
     fragmentShader:"uniform sampler2D tDiffuse;uniform float strength;varying vec2 vUv;void main(){gl_FragColor=vec4(mix(vec3(1.),texture2D(tDiffuse,vUv).rgb,strength),1.);}"});
-  aoMix.uniforms.strength.value=AO_MAX*k*k*(3-2*k);
+  aoMix.uniforms.strength.value=(WK.on?0.45:AO_MAX)*k*k*(3-2*k);
   if(!reuse){AOHIDE.forEach(m=>m.visible=false);const fog=scene.fog;scene.fog=null;
   ao.overrideVisibility();ao.renderOverride(renderer,ao.normalMaterial,ao.normalRenderTarget,0x7777ff,1.0);ao.restoreVisibility();
   scene.fog=fog;AOHIDE.forEach(m=>m.visible=true);
@@ -2322,7 +2757,7 @@ initAO();new ResizeObserver(resize).observe(stage);resize();
 terraceSup();buildSite();buildHouse();buildBeds();
 document.getElementById("loading").remove();
 setTimeout(prewarm,700);   /* a bútorok és belső anyagok előkészítése a háttérben */
-{  if(!store.get("haz3d:defthumb"))setTimeout(()=>{if(H===DEFAULT_HOUSE&&!WK.on&&S.mode==="closed"){const t=thumbShot();if(t){store.set("haz3d:defthumb",t);renderHouses();}}},2500);}
+{  if(!store.get("haz3d:defthumb2"))setTimeout(()=>{if(H===DEFAULT_HOUSE&&!WK.on&&S.mode==="closed"){const t=thumbShot();if(t){store.set("haz3d:defthumb2",t);renderHouses();}}},2500);}
 let lastT=performance.now();
 /* mozgás közben a sarkok árnyalása (SSAO) kimarad; megállás után 0,2 s-mal egy teljes minőségű kép készül */
 let lastMove=0,lowQ=false,aoT0=-1e9;
